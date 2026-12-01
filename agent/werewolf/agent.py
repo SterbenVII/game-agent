@@ -45,6 +45,8 @@ DECISION_LLM_SECONDS = 25.0
 
 _SUSPICION_WORDS = re.compile(r"\b(wolf|wolves|sus\w*|suspicious|vote|lying|liar|scum|eliminate)\b", re.I)
 _SEER_CLAIM = re.compile(r"\b(i\s*'?a?m\s+(the\s+)?seer|i\s+am\s+(the\s+)?seer|seer\s+here|as\s+(the\s+)?seer|i\s+checked|seer\s+claim)\b", re.I)
+# Stricter: an explicit "I am the seer". Used where a match makes someone a certain wolf (we are the seer).
+_EXPLICIT_SEER_CLAIM = re.compile(r"(\b(i\s*'?m|i\s+am)\s+(the\s+)?seer\b|\bseer\s+here\b|^\s*seer\s*[.:,])", re.I)
 _WOLF_LEAKS = re.compile(
     r"\b(fellow wolf|my partner|we wolves|as a wolf|i'?m a wolf|i am a wolf|my (wolf|pack)|other wolves? (and|&) (i|me))\b", re.I
 )
@@ -91,8 +93,12 @@ class WerewolfAgent:
         for m in self.t.private_to_me():
             if _SEER_CLAIM.search(m.content) and m.sender not in self.private_seer_claims:
                 self.private_seer_claims[m.sender] = m.content
-                if self.t.role == "seer":
+                if self.t.role == "seer" and _EXPLICIT_SEER_CLAIM.search(m.content):
                     self.known_wolves.add(m.sender)  # there is only one seer: us
+        if self.t.role == "seer":  # anyone else publicly claiming seer is lying (SITUATIONS.md, Seer → Every day)
+            for m in self.t.messages.values():
+                if not m.private and m.sender != self.t.me and _EXPLICIT_SEER_CLAIM.search(m.content):
+                    self.known_wolves.add(m.sender)
         plan = self.days.setdefault(self.t.day, DayPlan())
         if plan.plan_seq is None:  # when our own kill proposal went out (earliest proposal wins)
             for m in self.t.today_messages():

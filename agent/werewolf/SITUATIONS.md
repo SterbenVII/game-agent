@@ -233,26 +233,21 @@ Work down this list and stop at the first rule that applies:
 
 ## 2. SEER
 
-### Night 1 (the first look)
+### Every day
 
-- **[DRAFT] Check someone with a high-impact seat**, such as a player likely to lead discussion. Otherwise pick at random. Nobody has spoken yet.
-
-### Day 1
-
-- **[SETTLED] If night 1 found a wolf (X):**
-  - Do not claim on day 1.
-  - Vote for X. If you voice suspicion of X, give a concrete public reason (something X said or did), and also voice mild doubt about one other player. A push with no reason, aimed at one player, is exactly the signal wolves use to find the seer.
-  - Claim on Day 2 (see below).
-  - Simulation: claiming on day 2 beats claiming on day 1 by about 4–5 points of village win rate. Never claiming roughly halves the village's chances.
-- **[SETTLED] If night 1 found a villager:**
-  - Stay hidden, and stay hidden until you find a wolf.
-  - Vote with the table when its target is plausible.
-- **[SETTLED] If the table is moving to vote out a villager you cleared:**
-  - Defend them without claiming: "The case on them is thin."
-  - Redirect toward whoever is leading the push.
-  - Claim only if the vote looks locked in. On day 1, claiming and staying silent come out close.
 - **[SETTLED] If the vote is turning toward you:** claim immediately, with every result. Being voted out unclaimed wastes all your information.
+- **[SETTLED] If the table is moving to vote out a villager you cleared:**
+  - First defend them without claiming ("The case on them is thin") and redirect toward whoever is leading the push.
+  - **Day 1:** claim only if the vote looks locked in. On day 1, claiming and staying silent come out close.
+  - **Day 2 onward:** if the table hasn't turned by mid-discussion, claim and list every result.
+  - Simulation, staying silent vs. claiming to save them (village win rate):
 
+    | Day | Stay silent | Claim to save |
+    |---|---|---|
+    | 2 | 25% | 37% |
+    | 3 | 27% | 49% |
+    | 4 | 27% | 69% |
+- **[DRAFT] Never vote for anyone you've cleared.**
 - **[DRAFT] Mildly vouch in public for players you've cleared,** for example "I trust P4's read." If you die unclaimed, the chat log already shows you defending exactly the players your confidants name, which makes their relay credible.
 - **[DRAFT] Back up your results with up to two cleared villagers.**
   - Once you have cleared villagers, privately send your results to up to two of them. Prefer players the wolves are less likely to target.
@@ -267,11 +262,40 @@ Work down this list and stop at the first rule that applies:
   - Treat it exactly like finding a wolf. Claim the next day under the usual rules.
   - Include the private message as evidence: "P privately claimed seer to me. I'm the seer, so P is a wolf."
   - Don't waste a night check on them.
+- **[DRAFT] If another player publicly claims seer while you're still hidden, counterclaim right away, whatever the day.**
+  - There is only one seer, so they are lying, almost certainly a wolf. An unchallenged fake seer steers the whole table.
+  - Give every result in order, and ask the table to vote out the fake: "Vote them out and the reveal proves it."
+  - Point out anything in their claim that contradicts your results, for example a player you cleared that they call a wolf.
+- **[DRAFT] If a player says "the seer cleared me", or relays seer results you never sent, they are lying.**
+  - You know exactly whom you messaged. A villager rarely bluffs this; a wolf trying to look clean does.
+  - Treat it as strong wolf evidence: check them next. If you've claimed, expose it publicly.
+- **[DRAFT] If someone counterclaims seer after you've claimed:**
+  - Calmly restate every result.
+  - Ask the table to vote out the counterclaimer: "Vote them out and the reveal proves it."
+  - Never vote for anyone you cleared.
+
+### Night 1 (the first look)
+
+- **[DRAFT] Check someone with a high-impact seat**, such as a player likely to lead discussion. Otherwise pick at random. Nobody has spoken yet.
 
 ### Night 2+
 
 - **[SETTLED] Check the player who led a push against a villager you know is innocent.** Pushing an innocent player is mild evidence of being a wolf, about 1.4 times more likely, and stronger if the push was early and insistent.
 - **[DRAFT] Otherwise check the most suspicious unchecked player** still in contention. Don't check players the table is about to vote out anyway.
+
+### Day 1
+
+- **[SETTLED] If night 1 found a wolf (X):**
+  - Do not claim on day 1.
+  - Vote for X. If you voice suspicion of X, give a concrete public reason (something X said or did), and also voice mild doubt about one other player. A push with no reason, aimed at one player, is exactly the signal wolves use to find the seer.
+  - Claim on Day 2 (see below).
+  - Simulation: claiming on day 2 beats claiming on day 1 by about 4–5 points of village win rate. Never claiming roughly halves the village's chances.
+- **[SETTLED] If night 1 found a villager:**
+  - Stay hidden, and stay hidden until you find a wolf.
+  - Vote with the table when its target is plausible.
+- **[SETTLED] If night 1 found a villager:**
+  - Stay hidden, and stay hidden until you find a wolf.
+  - Vote with the table when its target is plausible.
 
 ### Day 2+
 
@@ -297,25 +321,61 @@ Work down this list and stop at the first rule that applies:
   - **If both night kills landed on your cleared players, assume the wolves suspect you.**
     - By chance that happens only about 1 time in 9.
     - Stop vouching publicly, vote with the table, and don't stand out until you find a wolf.
-- **[SETTLED] Day 2 onward, if the table is moving to vote out a villager you cleared:**
-  - Try a soft defense first.
-  - If the table hasn't turned by mid-discussion, claim and list every result.
-  - Simulation, staying silent vs. claiming to save them (village win rate):
-
-    | Day | Stay silent | Claim to save |
-    |---|---|---|
-    | 2 | 25% | 37% |
-    | 3 | 27% | 49% |
-    | 4 | 27% | 69% |
-
-- **[DRAFT] If someone counterclaims seer after you've claimed:**
-  - Calmly restate every result.
-  - Ask the table to vote out the counterclaimer: "Vote them out and the reveal proves it."
-  - Never vote for anyone you cleared.
 
 ---
 
 ## 3. WOLF
+
+### Every day
+
+- **[DRAFT] Agree the plan with your partners every day, before the discussion closes.** There's no chat at night.
+  - Tonight's kill, a backup in case today's vote removes the first target, and today's vote target for all wolves.
+  - Back the first proposal a partner makes, unless it's clearly bad. The earliest proposal wins, so all wolves name the same seat.
+  - Agreement matters more than the perfect target: three different picks kill the lowest seat named.
+- **[DRAFT] Vote together.**
+  - Default plan: all three wolves vote for the same villager.
+  - With 12 hidden votes, the village often spreads across 3–4 names, so 3 wolf votes on one name often wins.
+  - Support a target a villager has already raised, rather than starting your own push.
+- **[DRAFT] Don't look like a bloc.**
+  - Villagers flag pairs who never target each other, and players who always vote together.
+  - When the bloc target is clearly winning on announced votes, one wolf may vote for another plausible villager instead, to look independent.
+  - Occasionally voice mild public doubt about a partner. Never vote for a partner unless they're doomed, and never vouch for one.
+- **[DRAFT] Play in the same style you'd use as a villager** (Section 0): the same opener, the same consolidation message, the same tone.
+- **[DRAFT] Don't have the accused wolf lead the vote against its own accuser.** It looks like revenge. If the accuser is to be voted out, partners back it only after a villager raises it.
+- **[DRAFT] When a partner dies, re-plan.** Fewer partners means fewer private messages and a smaller bloc. A lone wolf can't coordinate: vote with the table more often, and choose kills alone by the kill priority.
+- **[SETTLED] Vote out your partner only when they're already doomed.**
+  - "Doomed" means the votes players have announced against them outnumber what the wolves can put on any other target.
+  - In that case, vote with the table. Revealed votes are permanent, and a vote on a villager the day your wolf partner died is evidence against you.
+  - If they aren't doomed, defend them: push a different target or create a tie.
+- **[DRAFT] When the real seer (S) publicly names a wolf (X):**
+  - **X counterclaims** if the table is leaning toward voting X.
+    - Claim seer, say "N_: S wolf", and list the rest of your fake results.
+    - **Give exactly one result per night so far.** S is your one wolf result. Put it on the most recent night, with a reason you checked S ("S was steering hard"). Every other night is a villager clear.
+    - **Clear only actual villagers, preferably influential ones.** You know who isn't a wolf, so those clears hold up as those players die. If you're later exposed, players will distrust the people you cleared, which spreads suspicion onto villagers.
+    - **Don't clear a partner.** Your claim almost never outlasts the next day: either you're voted out and revealed as a wolf, or S is voted out and revealed as the seer. Clearing the partner protects them for about one day, then marks them. Once you're exposed, everyone you cleared looks linked to you. Your true clears prove out as those players die, which leaves the partner as the one clear that never checks out. Clearing a partner who is already suspected also makes your claim look like a wolf protecting a partner.
+      - **Exception 1, the endgame (B ≤ 1):** S's elimination wins the game outright, so the claim only has to survive one vote. You may clear the partner.
+      - **Exception 2:** if S also named that partner as a wolf, calling them a villager is just part of contradicting S. It adds no new exposure.
+    - **The same applies outside fake claims:** don't publicly vouch for a partner ("I trust P4"). It links the two of you once either is revealed.
+    - **Don't add a second wolf accusation.** It doubles the ways you can be caught (that player dies and is revealed as a villager) and adds nothing. S being voted out is the whole goal.
+    - Why: if it fails, X dies exactly when it would have anyway. If it works, the village loses its seer plus 2 budget, and X lives one more day. A tie also helps the wolves.
+  - **X stays quiet and just denies** if the table already doubts S. For example, S claimed late or in reaction, has a poor voting record, or has results that contradict the revealed roles. A counterclaim would only pull attention back to X.
+  - **Partners never counterclaim, except in the Endgame (B ≤ 1).**
+    - Any fake claim is exposed whenever S dies, so a partner's counterclaim puts a second wolf on the line whichever way the vote goes.
+    - In the Endgame, voting out S wins the game outright. The most credible wolf claims, usually the one S didn't name and with the cleanest voting record.
+  - **Partners during X's counterclaim:** stay mostly quiet in the chat, then vote with the side expected to win.
+    - If the table is going against X, vote for X.
+    - Vote for S only when both hold: two votes could swing a close vote, and B is low. Votes for S become damaging once S is revealed as the seer, especially if few others voted for S.
+  - **If S is already confirmed** (for example, a name S gave earlier was revealed as a wolf), the counterclaim has almost no chance. X may still try, but partners vote for X.
+- **[SETTLED] Do not claim seer unless the seer has named you.**
+  - With one seer and roles revealed on death, a fake claim is exposed as soon as the real seer dies.
+  - With B ≥ 2, the village can afford to test it.
+  - Exceptions: a wolf the seer names may counterclaim (see Day 2+), and the Endgame.
+- **[DRAFT] Don't privately fake-claim seer to villagers.**
+  - The recipient might be the real seer. You can't tell which non-wolf is the seer (about 1 in 9 at random, higher among influential players). A seer who receives your claim knows for certain you're a wolf, because there's only one seer.
+  - A private claim gains credibility only when its sender dies and is revealed as the seer, which never happens for a wolf. Careful villagers treat it as weak evidence.
+  - If the recipient repeats it publicly, you're drawn into a public claim fight, which wolves lose.
+  - Exception: the endgame (B ≤ 1), where one swayed vote can win the game. Even then, prefer a public argument.
+- **[DRAFT] Keep your voting record clean.** Vote with the table often enough to look unremarkable, and never vote for a revealed or claimed wolf's accuser just to protect a partner.
 
 ### Night 1 (no kill)
 
@@ -323,21 +383,7 @@ Work down this list and stop at the first rule that applies:
   - Agree on a day-1 vote target: one villager, all three of you voting for them.
   - Agree on who speaks first.
   - Each private message reaches one player, so this costs 2 of your 5 messages per day.
-
-### Day 1
-
-- **[DRAFT] Vote together.**
-  - Default plan: all three wolves vote for the same villager.
-  - With 12 hidden votes, the village often spreads across 3–4 names, so 3 wolf votes on one name often wins.
-  - Support a target a villager has already raised, rather than starting your own push.
-- **[DRAFT] Plan tonight's kill before the discussion closes.** There's no chat at night.
-  - Back the first proposal a partner makes, unless it's clearly bad.
-  - Always name a backup target in case today's vote removes the first one.
-  - Agreement matters more than the perfect target: three different picks kill the lowest seat named.
-- **[SETTLED] Do not claim seer unless the seer has named you.**
-  - With one seer and roles revealed on death, a fake claim is exposed as soon as the real seer dies.
-  - With B ≥ 2, the village can afford to test it.
-  - Exceptions: a wolf the seer names may counterclaim (see Day 2+), and the Endgame.
+  - The code sends the same plan every day: tonight's kill, a backup, and today's vote target.
 
 ### Night 2+ (kill selection)
 
@@ -362,40 +408,7 @@ Work down this list and stop at the first rule that applies:
   - Otherwise, **leave the pusher alive** and kill a different high-value villager. Best: another player who also voted for X, which spreads the "who benefits" signal. Next best: the most influential villager who never mentioned X.
     - The pusher expects to be killed. Surviving the night weakens their case ("if X were a wolf, wouldn't I be dead?").
     - A pusher whose case already failed once is less dangerous.
-  - **[DRAFT] Don't have X lead the vote against the pusher the next day.** It looks like revenge. If the pusher is to be voted out, partners back it only after a villager raises it.
   - If you kill the pusher, X opens the next day calmly with the frame-up argument: "Killing my accuser is exactly what wolves would do to frame me." The other wolves get ready to vote out X (below).
-
-### Day 2+
-
-- **[SETTLED] Vote out your partner only when they're already doomed.**
-  - "Doomed" means the votes players have announced against them outnumber what the wolves can put on any other target.
-  - In that case, vote with the table. Revealed votes are permanent, and a vote on a villager the day your wolf partner died is evidence against you.
-  - If they aren't doomed, defend them: push a different target or create a tie.
-- **[DRAFT] When the real seer (S) publicly names a wolf (X):**
-  - **X counterclaims** if the table is leaning toward voting X.
-    - Claim seer, say "N_: S wolf", and list the rest of your fake results.
-    - **Give exactly one result per night so far.** S is your one wolf result. Put it on the most recent night, with a reason you checked S ("S was steering hard"). Every other night is a villager clear.
-    - **Clear only actual villagers, preferably influential ones.** You know who isn't a wolf, so those clears hold up as those players die. If you're later exposed, players will distrust the people you cleared, which spreads suspicion onto villagers.
-    - **Don't clear a partner.** Your claim almost never outlasts the next day: either you're voted out and revealed as a wolf, or S is voted out and revealed as the seer. Clearing the partner protects them for about one day, then marks them. Once you're exposed, everyone you cleared looks linked to you. Your true clears prove out as those players die, which leaves the partner as the one clear that never checks out. Clearing a partner who is already suspected also makes your claim look like a wolf protecting a partner.
-      - **Exception 1, the endgame (B ≤ 1):** S's elimination wins the game outright, so the claim only has to survive one vote. You may clear the partner.
-      - **Exception 2:** if S also named that partner as a wolf, calling them a villager is just part of contradicting S. It adds no new exposure.
-    - **The same applies outside fake claims:** don't publicly vouch for a partner ("I trust P4"). It links the two of you once either is revealed.
-    - **Don't add a second wolf accusation.** It doubles the ways you can be caught (that player dies and is revealed as a villager) and adds nothing. S being voted out is the whole goal.
-    - Why: if it fails, X dies exactly when it would have anyway. If it works, the village loses its seer plus 2 budget, and X lives one more day. A tie also helps the wolves.
-  - **X stays quiet and just denies** if the table already doubts S. For example, S claimed late or in reaction, has a poor voting record, or has results that contradict the revealed roles. A counterclaim would only pull attention back to X.
-  - **Partners never counterclaim, except in the Endgame (B ≤ 1).**
-    - Any fake claim is exposed whenever S dies, so a partner's counterclaim puts a second wolf on the line whichever way the vote goes.
-    - In the Endgame, voting out S wins the game outright. The most credible wolf claims, usually the one S didn't name and with the cleanest voting record.
-  - **Partners during X's counterclaim:** stay mostly quiet in the chat, then vote with the side expected to win.
-    - If the table is going against X, vote for X.
-    - Vote for S only when both hold: two votes could swing a close vote, and B is low. Votes for S become damaging once S is revealed as the seer, especially if few others voted for S.
-  - **If S is already confirmed** (for example, a name S gave earlier was revealed as a wolf), the counterclaim has almost no chance. X may still try, but partners vote for X.
-- **[DRAFT] Don't privately fake-claim seer to villagers.**
-  - The recipient might be the real seer. You can't tell which non-wolf is the seer (about 1 in 9 at random, higher among influential players). A seer who receives your claim knows for certain you're a wolf, because there's only one seer.
-  - A private claim gains credibility only when its sender dies and is revealed as the seer, which never happens for a wolf. Careful villagers treat it as weak evidence.
-  - If the recipient repeats it publicly, you're drawn into a public claim fight, which wolves lose.
-  - Exception: the endgame (B ≤ 1), where one swayed vote can win the game. Even then, prefer a public argument.
-- **[DRAFT] Keep your voting record clean.** Vote with the table often enough to look unremarkable, and never vote for a revealed or claimed wolf's accuser just to protect a partner.
 
 ### Endgame (B ≤ 1)
 
@@ -403,6 +416,8 @@ Work down this list and stop at the first rule that applies:
   - Spreading suspicion across several villagers is enough. You don't need to convince anyone of anything specific.
   - Final day with 3 alive: sow doubt in one villager so that the two villagers don't vote for the same person.
 - **[DRAFT] Fake seer claim:** worth it when B ≤ 1, because one wrong elimination wins the game before the reveal can expose you. Use the most credible wolf.
+
+---
 
 ---
 
