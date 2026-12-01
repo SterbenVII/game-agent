@@ -17,6 +17,7 @@ dist/
 # Virtual environments
 .venv/
 venv/
+gameagentvenv/
 
 # Test / tool caches
 .pytest_cache/

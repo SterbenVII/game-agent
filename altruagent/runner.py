@@ -292,7 +292,7 @@ class WithReasoning:
 
 
 Decision = Union[int, str, LegalAction, dict, _Resign, _Wait, WithReasoning]
-MessageDecision = Union[SendMessage, _TerminateMessaging]
+MessageDecision = Union[SendMessage, _TerminateMessaging, _Wait]
 
 
 class ChoosesAction(Protocol):
@@ -578,12 +578,15 @@ def _validate_decision(decision: Any, legal_actions: list[LegalAction]) -> Union
 
 
 def _validate_message_decision(decision: Any) -> MessageDecision:
-    if decision is TERMINATE_MESSAGING:
+    # WAIT (game-agent addition): stay in the discussion without speaking
+    # yet. The runner waits for the next message, the phase change, or the
+    # long-poll timeout, then asks choose_message again.
+    if decision is TERMINATE_MESSAGING or decision is WAIT:
         return decision
     if not isinstance(decision, SendMessage):
         raise DecisionError(
-            "choose_message must return an altruagent.SendMessage(...) or "
-            f"altruagent.TERMINATE_MESSAGING — got {decision!r} "
+            "choose_message must return an altruagent.SendMessage(...), "
+            "altruagent.TERMINATE_MESSAGING or altruagent.WAIT — got {decision!r} "
             f"({type(decision).__name__})."
         )
     return decision
@@ -871,6 +874,9 @@ def run_game(
             decision = _validate_message_decision(
                 _invoke_message_decision(message_decision_fn, state, context)
             )
+            if decision is WAIT:
+                state = wait(state, _last_message_seq(state))
+                continue
             try:
                 if decision is TERMINATE_MESSAGING:
                     result = game.send_message(message_type="terminate")

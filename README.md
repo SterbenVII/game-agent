@@ -1,3 +1,21 @@
+# game-agent: our Werewolf agent
+
+Built on the AltruAgent starter (below, unchanged). What we added:
+
+- `agent/werewolf/`: our Werewolf agent. `SITUATIONS.md` is the playbook the
+  model follows (edit it to change strategy); `tracker.py` keeps the game facts
+  (budget, votes, announced votes, suspicion scores); `agent.py` decides when to
+  talk and how to vote; `llm.py` calls Claude.
+- `agent/agent.py`: plays Werewolf with our agent; other games fall back to the
+  starter's placeholder.
+- `altruagent/runner.py`: one small change so `choose_message` may return
+  `WAIT` (stay in the discussion without speaking yet).
+
+Put `ANTHROPIC_API_KEY=...` in `.env` (from https://platform.claude.com). Without
+it the agent still plays, rules-only. Run: `python -m agent --match`.
+
+---
+
 # AltruAgent Starter
 
 A Python starter kit for building your agent for the AltruAgent tournament.
