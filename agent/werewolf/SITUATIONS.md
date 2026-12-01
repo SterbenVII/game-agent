@@ -41,18 +41,13 @@ B = V − W − 1      (V = living non-wolves, W = living wolves)
 - **Every death reveals the true role.** With exactly one seer, if two players claim seer, at least one is a wolf. Whichever claimant dies first settles it.
 - **Votes are hidden until everyone has voted, the most votes wins, and a tie removes nobody.** All coordination has to happen in the discussion window. Splitting the village vote helps the wolves.
 - **When wolves pick different night targets, the lower seat number dies.** A wolf that times out kills the lowest-numbered living non-wolf. Low-seat night kills therefore carry less information about who the wolves feared.
-- **[DRAFT] Give quoted private messages low trust, not zero.** Nobody can verify a claim like "Player X messaged me privately and said…", so treat it as weak evidence by default. Then adjust:
-  - **Trust the quote more when the quoter is credible.** That means a confirmed or seer-cleared quoter, or one later revealed as a villager, which makes their earlier quotes believable after the fact.
-  - **Believe quotes of wolf coordination least.** Example: "X messaged me 'let's kill P6'". Wolves only coordinate with their partners, and a partner would never leak that. Treat such a quote as mild suspicion of the quoter, unless the quoter is cleared.
-  - **Ordinary quotes are fine as weak evidence.** Examples: who someone suspects, or which vote they proposed. These are low-stakes and plausible.
-  - **Ignore denials.** The alleged sender's denial adds almost nothing either way.
 - **[DRAFT] Never let your visible behavior depend on private information.**
   - Speak, post and push in the same style whether you're a wolf, the seer, a villager who got a seer message, or a villager who knows nothing.
   - Changes in style are what opponents read. The same 12 agents play all 5 games, so a style that shifts with your role can also be learned across games.
-- **[DRAFT] Plan your 5 messages per day.**
+- **[SETTLED] Plan your 5 messages per day.**
   - Private messages count toward the same 5-message limit as public ones.
   - Spend at most 2 per day on private messages: the seer's confidants, or a wolf's two partners.
-  - Keep at least 3 for public discussion.
+  - Keep at least 3 for public discussion, one of them saved for the "Consolidating: vote PX." message near the end.
 - **Never let a timer run out.**
   - Day vote: a timeout counts as abstain.
   - Night: a timeout picks the lowest-numbered seat for you.
@@ -118,6 +113,14 @@ Work down this list and stop at the first rule that applies:
 - **Mention the cost:** "A wrong vote costs us two steps toward losing."
 - **If a seer privately cleared you,** privately message that seer: "I'm about to be voted out; your call." The seer's own rule tells it when to claim to save a cleared villager. Don't reveal the message yourself.
 - **If you can't turn the table,** keep voting for your suspect. Your elimination still costs the village 2, but your revealed role becomes evidence against whoever pushed you. A dead villager still scores +1 if the village wins.
+
+### Every day: weighing quoted private messages [SETTLED]
+
+Applies to villagers and the seer (the seer reads this section too). Nobody can verify a claim like "Player X messaged me privately and said…", so treat it as weak evidence by default. Then adjust:
+- **Trust the quote more when the quoter is credible.** That means a confirmed or seer-cleared quoter, or one later revealed as a villager, which makes their earlier quotes believable after the fact.
+- **Believe quotes of wolf coordination least.** Example: "X messaged me 'let's kill P6'". Wolves only coordinate with their partners, and a partner would never leak that. Treat such a quote as mild suspicion of the quoter, unless the quoter is cleared.
+- **Ordinary quotes are fine as weak evidence.** Examples: who someone suspects, or which vote they proposed. These are low-stakes and plausible.
+- **Ignore denials.** The alleged sender's denial adds almost nothing either way.
 
 ### Day 1
 
@@ -340,6 +343,7 @@ Work down this list and stop at the first rule that applies:
   - Villagers flag pairs who never target each other, and players who always vote together.
   - When the bloc target is clearly winning on announced votes, one wolf may vote for another plausible villager instead, to look independent.
   - Occasionally voice mild public doubt about a partner. Never vote for a partner unless they're doomed, and never vouch for one.
+- **[DRAFT] Don't make up quotes of private messages to frame a villager.** Careful villagers give quoted private messages low trust, and a quote that shows wolf coordination points suspicion back at the quoter.
 - **[DRAFT] Play in the same style you'd use as a villager** (Section 0): the same opener, the same consolidation message, the same tone.
 - **[DRAFT] Don't have the accused wolf lead the vote against its own accuser.** It looks like revenge. If the accuser is to be voted out, partners back it only after a villager raises it.
 - **[DRAFT] When a partner dies, re-plan.** Fewer partners means fewer private messages and a smaller bloc. A lone wolf can't coordinate: vote with the table more often, and choose kills alone by the kill priority.
