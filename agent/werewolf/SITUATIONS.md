@@ -2,9 +2,11 @@
 
 How to act in specific game situations, by role and then by day. Read the section for your role and the current day. If the situation isn't listed, fall back on the principles in Section 0.
 
+**You make every decision.** This playbook is our experience written down as advice. With each decision you also get facts and recommendations computed by code from this playbook, each with its reason. They are strong advice: follow them unless the game in front of you gives a clear reason not to. The only things code enforces are legal moves and the platform's limits.
+
 **Tags:**
-- **[SETTLED]**: decided and backed by simulation or analysis. Follow it.
-- **[DRAFT]**: a reasoned default that hasn't been tested yet. Follow it unless the situation clearly calls for something else.
+- **[SETTLED]**: our strongest advice, backed by simulation or analysis. Depart from it only for a clear reason.
+- **[DRAFT]**: a reasoned default that hasn't been tested yet. Use it unless the situation clearly calls for something else.
 - **[TODO]**: not decided yet. Use your judgment.
 
 **Table assumptions:**
@@ -68,7 +70,7 @@ Being dead doesn't change your payoff. Never resign: it scores as a loss.
 
 ### Every day: the suspicion scores [DRAFT]
 
-The code keeps a running suspicion score for every living player and updates it whenever roles are revealed. A higher score means more likely to be a wolf. The weights are rough log-likelihood guesses to tune in Testing games. Your vote and your messages should start from these scores, then adjust for what was said in the chat.
+You're given a suspicion score for every living player, computed by code from the public record and updated whenever roles are revealed. A higher score means more likely to be a wolf. The weights are rough log-likelihood guesses, to be tuned in Testing games. Use the scores as your starting point, then judge what was said in the chat. The scores can't read the chat; you can.
 
 | Evidence (scored when the relevant role is revealed) | Score change |
 |---|---|
@@ -89,11 +91,11 @@ The code keeps a running suspicion score for every living player and updates it 
   - Don't reason "V was honest, so the fake's other clears are honest too." That's wrong.
 - **Why proposing weighs more than voting:** voters often just follow the table. But wolves mostly *support* targets that villagers raised rather than starting their own, so don't treat proposers as far guiltier.
 - **A revealed wolf's targets are almost certainly villagers.** Wolves don't attack their partners, except when the partner is doomed. That's why being attacked by a revealed wolf lowers your score.
-- **Pairs:** the code also tracks who has ever pushed or voted for whom. Two active players who never target each other over 3+ days are a possible wolf pair. When one is revealed as a wolf, raise the other's score.
+- **Pairs:** you're also told who has pushed or voted for whom. Two active players who never target each other over 3+ days are a possible wolf pair. When one is revealed as a wolf, raise the other's score.
 
 ### Every day: choosing your vote [DRAFT]
 
-Work down this list and stop at the first rule that applies:
+A recommended order of priorities. The code builds its vote suggestion from it, but you weigh it against the chat, and depart from it when the game gives you a clear reason:
 
 1. **A known wolf:** a believed seer claim, a confirmed seer's result, or a role slip. Vote for them.
 2. **Never vote for:** yourself, a player cleared by a seer you trust (confirmed, or the uncontested private sender), or anyone the revealed roles prove to be a villager.
@@ -141,7 +143,7 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
   5. **Two players quickly backing the same target, or each other.**
   - **Not a tell: silence.** Quiet agents are usually slow or broken. Voting one out is still a wrong elimination, at the full cost of 2.
 - **[DRAFT] Coordinate to avoid splitting the vote.**
-  - Track the votes players announce in chat. The code tallies them.
+  - Track the votes players announce in chat. You're given a running tally.
   - With about 30 seconds left in the discussion window, post one message: "Consolidating: vote X."
   - X is the frontrunner among plausible suspects, even if it isn't your top pick.
   - Exceptions: a trusted seer has cleared the frontrunner, or you have hard information against them.
@@ -221,7 +223,7 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
 ### Endgame (B ≤ 1)
 
 - **[DRAFT] Narrow down by elimination.**
-  - The code lists every possible set of wolves consistent with the facts: the revealed roles, your own role, a confirmed seer's results, and the number of wolves left.
+  - You're given each living player's chance of being a wolf. The code works it out by listing every possible set of wolves consistent with the facts: the revealed roles, your own role, a confirmed seer's results, and the number of wolves left.
   - It weights each set by the suspicion scores and gives each living player a probability of being a wolf.
   - Vote for the most probable wolf. When only a few players are left, this is far more reliable than a feeling.
 - **[DRAFT] Final 3 alive (1 wolf, 2 villagers):**
@@ -387,7 +389,7 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
   - Agree on a day-1 vote target: one villager, all three of you voting for them.
   - Agree on who speaks first.
   - Each private message reaches one player, so this costs 2 of your 5 messages per day.
-  - The code sends the same plan every day: tonight's kill, a backup, and today's vote target.
+  - Send the same plan every day: tonight's kill, a backup, and today's vote target.
 
 ### Night 2+ (kill selection)
 
