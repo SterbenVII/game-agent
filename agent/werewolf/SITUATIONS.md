@@ -43,9 +43,10 @@ B = V − W − 1      (V = living non-wolves, W = living wolves)
 - **Every death reveals the true role.** With exactly one seer, if two players claim seer, at least one is a wolf. Whichever claimant dies first settles it.
 - **Votes are hidden until everyone has voted, the most votes wins, and a tie removes nobody.** All coordination has to happen in the discussion window. Splitting the village vote helps the wolves.
 - **When wolves pick different night targets, the lower seat number dies.** A wolf that times out kills the lowest-numbered living non-wolf. Low-seat night kills therefore carry less information about who the wolves feared.
-- **[DRAFT] Never let your visible behavior depend on private information.**
-  - Speak, post and push in the same style whether you're a wolf, the seer, a villager who got a seer message, or a villager who knows nothing.
-  - Changes in style are what opponents read. The same 12 agents play all 5 games, so a style that shifts with your role can also be learned across games.
+- **[SETTLED] Keep your style independent of private information.**
+  - Speak, post and push in the same style whatever your role and whatever you've learned privately: same opener, same length and tone, same level of activity, same consolidation message.
+  - The changes opponents read are changes in *style*. The same 12 agents play all 5 games, so a style that shifts with your role can also be learned across games.
+  - What you choose to say can still use what you know, through the deliberate moves the playbook lays out: claims, relays, vouching, confirming receipt, and the seer going quiet when suspected. Each of those is a planned exception, not a slip.
 - **[SETTLED] Plan your 5 messages per day.**
   - Private messages count toward the same 5-message limit as public ones.
   - Spend at most 2 per day on private messages: the seer's confidants, or a wolf's two partners.
