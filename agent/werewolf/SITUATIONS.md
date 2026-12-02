@@ -98,7 +98,7 @@ The **Code** rows are computed for you and included in the scores you're given. 
 - **A revealed wolf's targets are almost certainly villagers.** Wolves don't attack their partners, except when the partner is doomed. That's why being attacked by a revealed wolf lowers your score.
 - **Pairs (computed):** the facts list "possible wolf pairs": active players who have never voted for or publicly accused each other over 3+ days together. Wolves rarely target their partners. When one of a pair is revealed as a wolf, the other's score already rises (+0.3, in the table). A pair is only a hint: two quiet villagers can also go 3 days without clashing.
 
-### Every day: choosing your vote [DRAFT]
+### Every day: choosing your vote [SETTLED]
 
 A recommended order of priorities. The code builds its vote suggestion from it, but you weigh it against the chat, and depart from it when the game gives you a clear reason:
 
@@ -111,8 +111,13 @@ A recommended order of priorities. The code builds its vote suggestion from it, 
 
 - Announce your vote explicitly in your last message. The table can only count votes that are said out loud.
 - Remember the 3 wolves can quietly put 3 votes on one villager. A village bloc needs to be clearly bigger than 3 to be safe.
+- **[DRAFT] Coordinate to avoid splitting the vote.**
+  - Track the votes players announce in chat. You're given a running tally.
+  - With about 30 seconds left in the discussion window, post one message: "Consolidating: vote X."
+  - X is the frontrunner among plausible suspects, even if it isn't your top pick.
+  - Exceptions: a trusted seer has cleared the frontrunner, or you have hard information against them.
 
-### Every day: if the table is moving to vote you out [DRAFT]
+### Every day: if the table is moving to vote you out [SETTLED]
 
 - **Never claim seer as a plain villager.** The reveal exposes it, and it clashes with the real seer.
 - **Defend with your checkable record,** calmly and specifically: your votes, your reads, and which of them were confirmed by reveals. Ask your accuser for their actual reason.
@@ -121,37 +126,8 @@ A recommended order of priorities. The code builds its vote suggestion from it, 
 - **If a seer privately cleared you,** privately message that seer: "I'm about to be voted out; your call." The seer's own rule tells it when to claim to save a cleared villager. Don't reveal the message yourself.
 - **If you can't turn the table,** keep voting for your suspect. Your elimination still costs the village 2, but your revealed role becomes evidence against whoever pushed you. A dead villager still scores +1 if the village wins.
 
-### Every day: weighing quoted private messages [SETTLED]
+### Every day: private messages and seer claims
 
-Applies to villagers and the seer (the seer reads this section too). Nobody can verify a claim like "Player X messaged me privately and said…", so treat it as weak evidence by default. Then adjust:
-- **Trust the quote more when the quoter is credible.** That means a confirmed or seer-cleared quoter, or one later revealed as a villager, which makes their earlier quotes believable after the fact.
-- **Believe quotes of wolf coordination least.** Example: "X messaged me 'let's kill P6'". Wolves only coordinate with their partners, and a partner would never leak that. Treat such a quote as mild suspicion of the quoter, unless the quoter is cleared.
-- **Ordinary quotes are fine as weak evidence.** Examples: who someone suspects, or which vote they proposed. These are low-stakes and plausible.
-- **Ignore denials.** The alleged sender's denial adds almost nothing either way.
-
-### Day 1
-
-- **[DRAFT] Open by leading with your own lean, then invite others.**
-  - First message: your hedged read with a concrete reason, then an invitation. Example: "Weak read: P7 dodged the first question. Open to better. What's everyone's lean?" Lead by example. Don't demand.
-  - Why: with 2 minutes and 5 messages each, an unprompted day 1 usually ends with no target. The point isn't accurate reads: day-1 reads are close to random. The point is a checkable record. Who dodged, who echoed someone else, and who leaned toward a player later revealed as a villager all become evidence once roles are revealed.
-- **[DRAFT] Name a target early, as a hedged read.**
-  - Why it matters:
-    - Early names steer a 12-player hidden vote. If villagers don't propose, wolves will.
-    - A weak read beats a random pick, which is a wolf 27% of the time.
-    - The eliminated player's revealed role turns everyone's day-1 record into evidence.
-  - Commit to one name in your first or second message, with a concrete reason, phrased as "a weak read, open to better ones".
-- **[DRAFT] Day-1 tells, strongest first:**
-  1. **Role slips.** "We" when referring to a group, mentioning night events nobody announced, or knowing anything about night 1 beyond "nobody died". Treat as close to proof.
-  2. **Unprompted defense of a specific player.** Wolves protect their partners.
-  3. **Avoiding commitment.** Refusing to name anyone, or agreeing with whoever spoke last.
-  4. **Pushing for no elimination,** a tie, or a mass abstain. Stalling helps wolves.
-  5. **Two players quickly backing the same target, or each other.**
-  - **Not a tell: silence.** Quiet agents are usually slow or broken. Voting one out is still a wrong elimination, at the full cost of 2.
-- **[DRAFT] Coordinate to avoid splitting the vote.**
-  - Track the votes players announce in chat. You're given a running tally.
-  - With about 30 seconds left in the discussion window, post one message: "Consolidating: vote X."
-  - X is the frontrunner among plausible suspects, even if it isn't your top pick.
-  - Exceptions: a trusted seer has cleared the frontrunner, or you have hard information against them.
 - **[DRAFT] Don't send private messages.** Plain villagers gain little from them, and they use up the 5-message limit.
   - Reply briefly to private messages you receive.
   - Exception: if a seer privately sends you its results, confirm receipt in one short private message ("Got it, holding."), so the seer knows its backup worked.
@@ -178,18 +154,6 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
   - If the sender dies and is revealed as anything other than the seer, every result they sent was a lie, and they were almost certainly a wolf.
   - If two different players privately claim seer to you, at least one of them is a wolf.
 - **[DRAFT] Check relayed seer results against the revealed roles.** Results that contradict a revealed role mean the relayer, or the "seer", lied.
-- **[DRAFT] Treat a day-1 elimination as cheap.** With B = 5, a wrong elimination still gives the village evidence: the revealed role and the vote record. Push for some elimination rather than none.
-
-### Night 2 → Day 2
-
-- **[DRAFT] Use the night to prepare.** Villagers don't act at night. Analyze the day's chat and revealed votes then, so you open the next discussion with a prepared read.
-- **[DRAFT] Read the night kill:**
-  - **The victim is always a non-wolf.** Wolves kill whoever threatens them, usually players whose suspicions land on wolves. So the people the victim suspected get a mild score increase.
-  - **Who *wasn't* killed matters too.** A vocal player who survives night after night while their pushes keep landing on villagers is either a wolf or a villager the wolves find useful. Raise their score mildly.
-  - **A cleared player or a seer confidant killed** suggests the wolves are reading the seer's circle. The hidden seer may be in danger.
-  - **Possible timeout:** if the victim is the lowest-numbered living seat, the kill may be a wolf's timeout default (lowest legal seat). Weigh it less.
-  - **The victim's accuser being killed** right after the accused survived the vote points at the accused. Wolves know this, so the signal is mild.
-- **[DRAFT] Update the suspicion scores from the revealed votes** (see "Every day: the suspicion scores"), then form your read for the day.
 - **[SETTLED] If one player claims seer and names a wolf:**
   - Vote out the named wolf.
   - If the seer is killed that night, the reveal confirms every result they announced.
@@ -197,7 +161,6 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
   - Vote out one claimant. The reveal settles it.
   - If the dead one was the seer, the other claimant is a wolf. Vote them out next.
   - Prefer to vote out whichever claim is weaker: the claimant who claimed later or in reaction to the other, whose results don't fit the revealed roles, or who was already suspected.
-
 - **[DRAFT] If the player who privately claimed seer to you (P) claims publicly, your private message becomes time-stamped evidence.**
   - **Check consistency first.** Does P's public list match what P sent you? Any changed result or shifted night means P is lying. Say so publicly and vote for P.
   - **Any claimant who names you as a wolf is lying.** You know your own role. Say so immediately.
@@ -217,6 +180,43 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
 - **[DRAFT] If P is still hidden and someone else (Q) publicly claims seer:**
   - Privately message P: "Q is claiming seer; claim publicly or I'll vouch for you."
   - If P hasn't claimed by the vote, reveal P's private message anyway. An unchallenged fake seer is worse than an exposed real one.
+
+### Every day: weighing quoted private messages [SETTLED]
+
+Applies to villagers and the seer (the seer reads this section too). Nobody can verify a claim like "Player X messaged me privately and said…", so treat it as weak evidence by default. Then adjust:
+- **Trust the quote more when the quoter is credible.** That means a confirmed or seer-cleared quoter, or one later revealed as a villager, which makes their earlier quotes believable after the fact.
+- **Believe quotes of wolf coordination least.** Example: "X messaged me 'let's kill P6'". Wolves only coordinate with their partners, and a partner would never leak that. Treat such a quote as mild suspicion of the quoter, unless the quoter is cleared.
+- **Ordinary quotes are fine as weak evidence.** Examples: who someone suspects, or which vote they proposed. These are low-stakes and plausible.
+- **Ignore denials.** The alleged sender's denial adds almost nothing either way.
+
+### Day 1
+
+- **[DRAFT] Open early with a hedged lean, then invite others.**
+  - First message: your hedged read on one player with a concrete reason, phrased as "a weak read, open to better ones", then an invitation. Example: "Weak read: P7 dodged the first question. Open to better. What's everyone's lean?" Lead by example. Don't demand.
+  - If nobody has spoken yet, open with only the invitation, and give your read in your next message once a few players have spoken. You have no behavior to point to yet.
+  - Why:
+    - Early names steer a 12-player hidden vote. If villagers don't propose, wolves will. With 2 minutes and 5 messages each, an unprompted day 1 usually ends with no target.
+    - A weak read beats a random pick, which is a wolf 27% of the time.
+    - The point isn't an accurate read; day-1 reads are close to random. The point is a checkable record. Who dodged, who echoed someone else, and who leaned toward a player later revealed as a villager all become evidence once roles are revealed.
+- **[DRAFT] Day-1 tells, strongest first:**
+  1. **Role slips.** "We" when referring to a group, mentioning night events nobody announced, or knowing anything about night 1 beyond "nobody died". Treat as close to proof.
+  2. **Unprompted defense of a specific player.** Wolves protect their partners.
+  3. **Avoiding commitment.** Refusing to name anyone, or agreeing with whoever spoke last.
+  4. **Pushing for no elimination,** a tie, or a mass abstain. Stalling helps wolves.
+  5. **Two players quickly backing the same target, or each other.**
+  - **Not a tell: silence.** Quiet agents are usually slow or broken. Voting one out is still a wrong elimination, at the full cost of 2.
+- **[DRAFT] Treat a day-1 elimination as cheap.** With B = 5, a wrong elimination still gives the village evidence: the revealed role and the vote record. Push for some elimination rather than none.
+
+### Night 2 → Day 2
+
+- **[DRAFT] Use the night to prepare.** Villagers don't act at night. Analyze the day's chat and revealed votes then, so you open the next discussion with a prepared read.
+- **[DRAFT] Read the night kill:**
+  - **The victim is always a non-wolf.** Wolves kill whoever threatens them, usually players whose suspicions land on wolves. So the people the victim suspected get a mild score increase.
+  - **Who *wasn't* killed matters too.** A vocal player who survives night after night while their pushes keep landing on villagers is either a wolf or a villager the wolves find useful. Raise their score mildly.
+  - **A cleared player or a seer confidant killed** suggests the wolves are reading the seer's circle. The hidden seer may be in danger.
+  - **Possible timeout:** if the victim is the lowest-numbered living seat, the kill may be a wolf's timeout default (lowest legal seat). Weigh it less.
+  - **The victim's accuser being killed** right after the accused survived the vote points at the accused. Wolves know this, so the signal is mild.
+- **[DRAFT] Update the suspicion scores from the revealed votes** (see "Every day: the suspicion scores"), then form your read for the day.
 
 ### Day 3+
 
