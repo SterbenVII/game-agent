@@ -600,3 +600,68 @@ def test_no_log_file_without_a_log_dir(tmp_path, monkeypatch):
     a = WerewolfAgent(llm=NoLLM())
     a.choose_action(make_state(raw_state(), vote_actions(0, range(N))), ctx())
     assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------------- from games d153a9ae / fbf5243f
+def test_asking_the_seer_is_not_a_seer_claim():
+    from agent.werewolf.agent import _is_seer_claim
+    assert not _is_seer_claim("Seer, could you share the night's read? It would help us decide on a target.")
+    assert not _is_seer_claim("Does anyone have a seer claim?")
+    assert not _is_seer_claim("I'm not the seer, but P3 is sus")
+    assert not _is_seer_claim("I checked the votes, P4 looks off")
+    assert _is_seer_claim("I am the seer – I investigated Player1 and they are a wolf.")
+    assert _is_seer_claim("Seer. N1: P4 villager. N2: P9 wolf.")
+    assert _is_seer_claim("Seer here, P3 is a wolf")
+
+
+def test_seer_agent_does_not_treat_a_question_to_the_seer_as_a_fake_claim():
+    a = WerewolfAgent(llm=NoLLM())
+    raw = raw_state(role="SEER", extra_obs="Night 1 result: Player4 is a villager.", day=1, seconds_left=90)
+    a.choose_message(make_state(raw, messages=[msg(1, 6, "Seer, could you share the night's read?")],
+                                phase="messaging"), ctx())
+    assert 6 not in a.known_wolves
+    assert a._public_claims() == {}
+
+
+def test_day1_suggestion_follows_own_announced_vote_not_priors():
+    llm = CannedLLM({"choice": -5, "why": "x"})  # invalid answers: we only inspect the prompt
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(day=1, seconds_left=40)
+    a.choose_message(make_state(raw, messages=[msg(1, 0, "I'm voting P5 because of X"), msg(2, 3, "no read")],
+                                phase="messaging"), ctx())
+    assert a._rule_vote() == 5
+    recs, suggested = a._vote_recommendations()
+    assert suggested == 5 and "vote record" not in " ".join(recs)
+
+
+def test_day1_suggestion_prefers_a_two_vote_frontrunner_over_own_vote():
+    a = WerewolfAgent(llm=NoLLM())
+    raw = raw_state(day=1, seconds_left=40)
+    msgs = [msg(1, 0, "I'm voting P5"), msg(2, 3, "vote P7"), msg(3, 4, "vote P7 too")]
+    a.choose_message(make_state(raw, messages=msgs, phase="messaging"), ctx())
+    recs, suggested = a._vote_recommendations()
+    assert suggested == 7
+    assert any('You announced "vote P5"' in r for r in recs)
+
+
+def test_weak_case_pusher_is_flagged():
+    a = WerewolfAgent(llm=NoLLM())
+    raw = raw_state(day=1, seconds_left=40)
+    msgs = [msg(1, 1, "I lean toward Player3 as a wolf: they haven't spoken much."),
+            msg(2, 1, "I also suspect Player3: they've stayed silent."),
+            msg(3, 5, "no read yet")]
+    a.choose_message(make_state(raw, messages=msgs, phase="messaging"), ctx())
+    assert a._weak_case_pushers() == [(1, 3, 2)]
+    recs, _ = a._vote_recommendations()
+    assert any(r.startswith("Tell: P1 pushed P3 2 times") for r in recs)
+
+
+def test_game_log_writes_each_chat_message_once(tmp_path):
+    import json as _json
+    a = WerewolfAgent(llm=NoLLM(), log_dir=str(tmp_path))
+    raw = raw_state(day=1, seconds_left=90)
+    m = msg(1, 3, "hello")
+    for _ in range(3):  # the runtime can hand us the same message again
+        a.choose_message(make_state(raw, messages=[m], phase="messaging"), ctx())
+    lines = [_json.loads(x) for x in next(tmp_path.iterdir()).read_text().splitlines()]
+    assert sum(1 for e in lines if e["t"] == "chat") == 1
