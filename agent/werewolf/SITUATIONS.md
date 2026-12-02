@@ -393,12 +393,14 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
 
 ### Night 2+ (kill selection)
 
-- **[DRAFT] Kill priority:**
-  1. A claimed seer. Always.
-  2. The most likely hidden seer, when one player clearly stands out.
-  3. An influential villager whose suspicions land on wolves.
-     - **Tiebreak for tier 3 only:** when several candidates are close in value, pick at random among the top 2–3. Always taking the single top-scored player is a pattern opponents can learn over 5 games.
-     - Never randomize tiers 1–2, and never pick from outside the top few. Each kill should remove value.
+- **[DRAFT] Kill priority.** Work down this list; the detailed rules below explain each special case.
+  1. **A claimed seer.** Always.
+  2. **The most likely hidden seer,** when one player clearly stands out. That includes a player whose push on a wolf looked seer-like: early, focused on one person, insistent, light on reasons, not following the table.
+  3. **The framing kill,** when all its conditions hold (below). It turns a villager's failed case against another villager into a likely wrong elimination tomorrow, worth more than removing one accurate villager.
+  4. **An influential villager whose suspicions land on wolves,** with two adjustments depending on today's vote:
+     - **Their case on a wolf succeeded** (the wolf was voted out): kill them. They're now trusted, and possibly the seer.
+     - **Their case on a wolf failed** (the wolf survived) and the push wasn't seer-like: usually leave them alive and take the next accurate villager, ideally another player who also voted for that wolf. Surviving the night weakens their own case. Kill them anyway if that wolf is already heavily suspected, since the kill then costs little.
+     - **Tiebreak for this tier only:** when several candidates are close in value, pick at random among the top 2–3. Always taking the single top-scored player is a pattern opponents can learn over 5 games. Never randomize tiers 1–3, and never pick from outside the top few. Each kill should remove value.
 - **[DRAFT] Find the hidden seer by accuracy, not by who is loudest.**
   - Leading the discussion alone barely raises the odds that a player is the seer (about 1 in 9 for any non-wolf).
   - You know who the wolves are, so grade every player's accuracy. Seer signals, strongest first:
@@ -406,18 +408,18 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
     2. Confident defense of an actual villager with no stated reason.
     3. Voting against the table and being right.
   - A plain villager's suspicions hit a wolf about 27% of the time. Clearly better than that points at the seer.
-- **[DRAFT] Never kill a villager who leads the table toward the wrong people.** They are doing your work. Kill the ones who are accurate. Exception: the framing kill below.
+- **[DRAFT] Never kill a villager who leads the table toward the wrong people.** They are doing your work. Kill the ones who are accurate. The one exception is the framing kill (tier 3).
 - **[DRAFT] The framing kill: kill a villager whose case against another villager failed.**
   - The situation: an influential villager A pushed hard on another villager B, and B survived the vote. Killing A makes the table reason "B's accuser died, so B benefits." A is revealed as a villager, which makes A's case on B more credible, not less.
   - The payoff is B voted out the next day, a wrong elimination costing the village 2. Your bloc backs a case a villager already made, so no wolf starts the push.
   - Use it only when all of these hold:
-    1. Nothing higher in the kill priority is available (no claimed seer, no clear seer suspect).
+    1. Nothing higher in the kill priority is available (tiers 1–2: no claimed seer, no clear seer suspect).
     2. A's case focused on B, with real support in the chat. If A accused several players, nobody clearly benefits and the frame falls apart.
     3. B hasn't been cleared by a seer claim or a confidant relay.
     4. You haven't used it yet this game. Overused, it teaches the table to read an accuser's death as a frame.
   - The next day, back the case against B by pointing to A's record. If B claims seer to survive, that tells you who to kill next.
-- **[SETTLED] If a player pushed suspicion on a wolf on your side (call them X; it may be you), and X was voted out:** kill that player. They're now trusted and possibly the seer. Exception: if they also suspected another wolf, consider that the kill will point at that wolf too.
-- **[SETTLED] If a player pushed suspicion on X (you or a partner), and X survived:**
+- **[SETTLED] If a player pushed suspicion on a wolf on your side (call them X; it may be you), and X was voted out:** kill that player (tier 4). They're now trusted and possibly the seer. Exception: if they also suspected another wolf, consider that the kill will point at that wolf too.
+- **[SETTLED] If a player pushed suspicion on X (you or a partner), and X survived** (tiers 2 and 4):
   - That pusher is roughly 25–40% likely to be the seer, against 11% for a random player.
   - **Kill the pusher if** the push looked seer-like (early, focused on one person, insistent, light on reasons, not following the table), **or** if X is already heavily suspected.
   - Otherwise, **leave the pusher alive** and kill a different high-value villager. Best: another player who also voted for X, which spreads the "who benefits" signal. Next best: the most influential villager who never mentioned X.

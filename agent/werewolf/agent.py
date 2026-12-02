@@ -356,7 +356,7 @@ class WerewolfAgent:
                     advice = (f"Your partner {seat_label(proposal[0])} already proposed killing {seat_label(proposal[1])}: "
                               "back it unless it's clearly bad, since different picks kill the lowest seat named.")
                 else:
-                    advice = (f"Code's kill ranking (claimed seer first, then players whose suspicions land on wolves): "
+                    advice = (f"Code's rough kill ranking (claimed seer first, then players whose suspicions land on wolves; it ignores the special cases, so apply your kill priority: seer-like accusers, the framing kill, and sparing an accuser whose case failed today): "
                               f"{', '.join(map(seat_label, ranked[:3]))}.")
                 vote = self._wolf_vote_target(targets)
                 recs.append(
@@ -674,7 +674,7 @@ class WerewolfAgent:
             recs.append(f"STRONGLY RECOMMENDED: kill {seat_label(agreed)}, the target agreed with your partners today. "
                         "Reason: if wolves name different seats, the lowest seat named dies, so keep the agreement "
                         "unless something important changed after it (e.g. a seer claim).")
-        recs.append(f"Code's kill ranking (claimed seer first, then players whose suspicions land on wolves): "
+        recs.append(f"Code's rough kill ranking (claimed seer first, then players whose suspicions land on wolves; it ignores the special cases, so apply your kill priority: seer-like accusers, the framing kill, and sparing an accuser whose case failed today): "
                     f"{', '.join(map(seat_label, ranked[:3]))}.")
         pick = self._choose("Night. Choose tonight's kill.", options, recs)
         if isinstance(pick, int):
