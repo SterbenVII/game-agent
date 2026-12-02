@@ -17,7 +17,9 @@ private), how to vote, whom to kill or investigate. The code:
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import random
 import re
 import time
@@ -25,7 +27,7 @@ from dataclasses import dataclass, field
 
 from altruagent import TERMINATE_MESSAGING, WAIT, DecisionContext, GameState, LegalAction, SendMessage
 
-from .llm import Claude
+from .llm import CerebrasLLM
 from .prompts import system_prompt, wrap_chat
 from .tracker import Tracker, find_seats, seat_label
 
@@ -39,10 +41,43 @@ STOP_TALKING_AT = 6
 CHAT_LLM_SECONDS = 12.0
 DECISION_LLM_SECONDS = 25.0
 
+_SILENCE_REASON = re.compile(
+    r"\b(quiet|silent|silence|hasn'?t\s+(spoken|said|offered|given|shared)|haven'?t\s+(spoken|said|heard)|"
+    r"no\s+read|not\s+(talking|speaking)|said\s+(little|nothing)|lurk\w*)\b", re.I)
 _SUSPICION_WORDS = re.compile(r"\b(wolf|wolves|sus\w*|suspicious|vote|lying|liar|scum|eliminate)\b", re.I)
-_SEER_CLAIM = re.compile(r"\b(i\s*'?a?m\s+(the\s+)?seer|i\s+am\s+(the\s+)?seer|seer\s+here|as\s+(the\s+)?seer|i\s+checked|seer\s+claim)\b", re.I)
+_SEER_CLAIM = re.compile(r"(\b(i\s*'?a?m\s+(the\s+)?seer|i\s+am\s+(the\s+)?seer|seer\s+here)\b|\bas\s+(the\s+)?seer\s*,|"
+                         r"\bi\s+(checked|investigated|looked\s+at)\s+P(?:layer)?\s*\d)", re.I)
 # Stricter: an explicit "I am the seer". Used where a match makes someone a certain wolf (we are the seer).
-_EXPLICIT_SEER_CLAIM = re.compile(r"(\b(i\s*'?m|i\s+am)\s+(the\s+)?seer\b|\bseer\s+here\b|^\s*seer\s*[.:,])", re.I)
+_EXPLICIT_SEER_CLAIM = re.compile(r"(\b(i\s*'?m|i\s+am)\s+(the\s+)?seer\b|\bseer\s+here\b)", re.I)
+# "Seer. N1: P4 villager." / "Seer: ..." counts only together with results ("Seer, could you share?" is a question).
+_SEER_HEADER = re.compile(r"^\s*seer\s*[.:]", re.I)
+# A seer result in chat: "P4 villager", "P4 is a wolf", "N1: P4 (you) villager", "P4 = clear", "cleared P4".
+_RESULT_AFTER = re.compile(
+    r"\bP(?:layer)?\s*(\d+)\s*(?:\(you\)\s*)?(?:[:=\-]\s*)?(?:is\s+)?(?:an?\s+)?(?:the\s+)?"
+    r"(villager|town|innocent|clear(?:ed)?|non-?wolf|werewolf|wolf)\b", re.I)
+_RESULT_CLEARED = re.compile(r"\bclear(?:ed|s)?\s+P(?:layer)?\s*(\d+)\b", re.I)
+
+
+def _is_seer_claim(text: str, results: dict | None = None) -> bool:
+    """A public or private message that claims the seer role (not one that asks the seer something)."""
+    text = text or ""
+    if results is None:
+        results = _parse_seer_results(text)
+    if re.search(r"\b(not|n't|if|were|was)\s+(?:\w+\s+){0,2}seer\b", text, re.I) and not results:
+        return False  # "I'm not the seer", "if I were the seer"
+    if _EXPLICIT_SEER_CLAIM.search(text):
+        return True
+    return bool(results) and bool(_SEER_HEADER.search(text) or _SEER_CLAIM.search(text))
+
+
+def _parse_seer_results(text: str) -> dict[int, str]:
+    """Seat -> "wolf" / "villager" for every result stated in a seer claim."""
+    out: dict[int, str] = {}
+    for seat, word in _RESULT_AFTER.findall(text or ""):
+        out[int(seat)] = "wolf" if "wolf" in word.lower() and "non" not in word.lower() else "villager"
+    for seat in _RESULT_CLEARED.findall(text or ""):
+        out.setdefault(int(seat), "villager")
+    return out
 
 
 @dataclass
@@ -74,9 +109,17 @@ class DayPlan:
 
 
 class WerewolfAgent:
-    def __init__(self, llm: Claude | None = None, rng: random.Random | None = None, clock=time.monotonic):
+    def __init__(self, llm: CerebrasLLM | None = None, rng: random.Random | None = None, clock=time.monotonic,
+                 log_dir: str | None = None):
         self.t = Tracker()
-        self.llm = llm if llm is not None else Claude()
+        self.log_dir = log_dir           # where to write this game's log (None = no log file)
+        self.session_id: str | None = None
+        self._log_path: str | None = None
+        self._logged_deaths = 0
+        self._logged_votes = 0
+        self._logged_role = False
+        self._logged_msgs: set = set()
+        self.llm = llm if llm is not None else CerebrasLLM()
         self.rng = rng or random.Random()
         self.clock = clock
         self.days: dict[int, DayPlan] = {}
@@ -88,14 +131,15 @@ class WerewolfAgent:
     # ================================================================ helpers
     def _update(self, state: GameState) -> DayPlan:
         self.t.update(state.raw or {}, state.observation, state.new_messages)
+        self._log_state(state)
         for m in self.t.private_to_me():
-            if _SEER_CLAIM.search(m.content) and m.sender not in self.private_seer_claims:
+            if _is_seer_claim(m.content) and m.sender not in self.private_seer_claims:
                 self.private_seer_claims[m.sender] = m.content
-                if self.t.role == "seer" and _EXPLICIT_SEER_CLAIM.search(m.content):
+                if self.t.role == "seer":
                     self.known_wolves.add(m.sender)  # there is only one seer: us
         if self.t.role == "seer":  # anyone else publicly claiming seer is lying (SITUATIONS.md, Seer → Every day)
             for m in self.t.messages.values():
-                if not m.private and m.sender != self.t.me and _EXPLICIT_SEER_CLAIM.search(m.content):
+                if not m.private and m.sender != self.t.me and _is_seer_claim(m.content):
                     self.known_wolves.add(m.sender)
         plan = self.days.setdefault(self.t.day, DayPlan())
         if self.t.role == "wolf":  # read our own plan back from what we sent our partners
@@ -114,6 +158,55 @@ class WerewolfAgent:
     def _system(self) -> str:
         return system_prompt(self.t.role or "villager")
 
+    # ================================================================ game log
+    def _glog(self, **event) -> None:
+        """Append one event to this game's log file (logs/werewolf-<time>-<session>-P<seat>.jsonl). Never raises."""
+        if not self.log_dir:
+            return
+        try:
+            if self._log_path is None:
+                os.makedirs(self.log_dir, exist_ok=True)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                sid = (self.session_id or "game")[:8]
+                seat = f"P{self.t.me}" if self.t.me is not None else "P"
+                self._log_path = os.path.join(self.log_dir, f"werewolf-{stamp}-{sid}-{seat}.jsonl")
+            event = {"day": self.t.day, "phase": self.t.engine_phase, **event}
+            with open(self._log_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        except Exception:  # a log problem must never cost a move
+            log.debug("game log write failed", exc_info=True)
+
+    def _log_state(self, state: GameState) -> None:
+        if not self.log_dir:
+            return
+        t = self.t
+        if not self._logged_role and t.role:
+            self._logged_role = True
+            self._glog(t="start", session=self.session_id, me=t.me, role=t.role, allies=t.allies,
+                       players=t.n_players, model=getattr(self.llm, "think_model", None),
+                       reasoning=getattr(self.llm, "reasoning_effort", None))
+        for m in state.new_messages or []:
+            key = getattr(m, "index", None)
+            if key is None:
+                key = (m.sender, m.content, tuple(m.recipients or []))
+            if key in self._logged_msgs:
+                continue
+            self._logged_msgs.add(key)
+            self._glog(t="chat", sender=m.sender, to=list(m.recipients or []), text=m.content)
+        if len(t.deaths) > self._logged_deaths:
+            for d in t.deaths[self._logged_deaths:]:
+                self._glog(t="death", seat=d.seat, role=d.role, cause=d.cause, on_day=d.day)
+            self._logged_deaths = len(t.deaths)
+        if len(t.votes) > self._logged_votes:
+            for dv in t.votes[self._logged_votes:]:
+                self._glog(t="votes", on_day=dv.day, votes={str(k): v for k, v in dv.votes.items()},
+                           eliminated=dv.eliminated)
+            self._logged_votes = len(t.votes)
+        if state.is_terminal or (state.raw or {}).get("game_state", {}).get("winner"):
+            self._glog(t="end", winner=(state.raw or {}).get("game_state", {}).get("winner"), returns=state.returns,
+                       llm_calls=getattr(self.llm, "calls", None), prompt_tokens=getattr(self.llm, "prompt_tokens", None),
+                       completion_tokens=getattr(self.llm, "completion_tokens", None))
+
     def _context(self, extra: str = "") -> str:
         notes = self._private_notes()
         return (
@@ -130,11 +223,134 @@ class WerewolfAgent:
                 notes.append(f"{seat_label(s)} privately claimed seer to you. You are the seer, so {seat_label(s)} is lying.")
             else:
                 notes.append(f"{seat_label(s)} privately sent you: \"{text}\" (unconfirmed until they die as seer).")
+        notes.extend(self._claim_notes())
         if self.t.role == "seer":
             rec = self._seer_claim_recommendation()
             if rec:
                 notes.append(rec)
         return "\n".join(notes)
+
+    # ======================================================= public seer claims
+    def _public_claims(self) -> dict[int, dict]:
+        """Every player who claimed seer in public chat: claimant -> {seq, day, results}.
+
+        A claim is an explicit "I am the seer" / "Seer here", or seer wording that comes with results.
+        The claimant's later public messages can add results ("N2: P5 wolf")."""
+        claims: dict[int, dict] = {}
+        for m in sorted(self.t.messages.values(), key=lambda m: m.seq):
+            if m.private or m.sender == self.t.me:
+                continue
+            results = {s: r for s, r in _parse_seer_results(m.content).items() if s != m.sender}
+            if m.sender in claims:
+                claims[m.sender]["results"].update(results)
+            elif _is_seer_claim(m.content, results):
+                claims[m.sender] = {"seq": m.seq, "day": m.day, "results": results}
+        return claims
+
+    def _claim_status(self, claimant: int, info: dict) -> str:
+        """confirmed (died as seer), exposed (died as non-seer, or a result contradicts a revealed role),
+        lies_about_me (calls us a wolf when we are not), or open."""
+        dead = self.t.dead_roles
+        if claimant in dead:
+            return "confirmed" if dead[claimant] == "seer" else "exposed"
+        for s, r in info["results"].items():
+            if s in dead and (dead[s] == "wolf") != (r == "wolf"):
+                return "exposed"
+        if self.t.role in ("villager", "seer") and info["results"].get(self.t.me) == "wolf":
+            return "lies_about_me"
+        return "open"
+
+    def _claim_view(self) -> tuple[list[tuple[int, str]], dict[int, str]]:
+        """For a villager: (seats to vote, each with its reason; seats to avoid, each with its reason),
+        from the public seer claims (SITUATIONS.md, Villager → seer claims). The seer handles claims
+        itself (any other claimant is a wolf), and wolves get only the summary in their notes."""
+        if self.t.role != "villager":
+            return [], {}
+        t = self.t
+        claims = self._public_claims()
+        status = {c: self._claim_status(c, info) for c, info in claims.items()}
+        vote: list[tuple[int, str]] = []
+        avoid: dict[int, str] = {}
+        for c, st in status.items():
+            if c in t.alive and st == "exposed":
+                vote.append((c, "they claimed seer and a revealed role contradicts their results, so they are almost "
+                                "certainly a wolf"))
+            elif c in t.alive and st == "lies_about_me":
+                vote.append((c, "they claimed seer and called YOU a wolf; you know you are not, so their claim is a lie "
+                                "and they are almost certainly a wolf"))
+        confirmed = [c for c, st in status.items() if st == "confirmed"]
+        open_alive = sorted((c for c, st in status.items() if st == "open" and c in t.alive),
+                            key=lambda c: claims[c]["seq"])
+        trusted, why = None, ""
+        if confirmed:
+            trusted, why = confirmed[0], "the confirmed seer (revealed on death)"
+        elif len(open_alive) == 1:
+            trusted, why = open_alive[0], "an uncontested seer claim (playbook: an uncontested claim is most likely real)"
+        if trusted is not None:
+            if trusted in t.alive:
+                avoid[trusted] = f"{seat_label(trusted)} is {why}; voting out the real seer costs the village its best information"
+            for s, r in claims[trusted]["results"].items():
+                if s == t.me or s not in t.alive:
+                    continue
+                if r == "wolf":
+                    vote.append((s, f"{seat_label(trusted)}, {why}, named them a wolf"))
+                else:
+                    avoid.setdefault(s, f"cleared by {seat_label(trusted)}, {why}")
+        elif len(open_alive) >= 2:
+            later = open_alive[-1]
+            vote.append((later, f"{' and '.join(map(seat_label, open_alive))} both claim seer, so at least one is a wolf. "
+                                f"{seat_label(later)} claimed later (a claim made in reaction to another is the typical "
+                                "wolf counterclaim). Voting one claimant out settles it through the role reveal"))
+        seen, ordered = set(), []
+        for s, reason in vote:
+            if s not in seen and s not in avoid:
+                seen.add(s)
+                ordered.append((s, reason))
+        return ordered, avoid
+
+    def _no_evidence_yet(self) -> bool:
+        """True before any vote record or role reveal exists (day 1): suspicion scores are then just priors."""
+        return not self.t.votes and not self.t.deaths
+
+    def _my_announced_vote(self) -> int | None:
+        target = self.t.announced_votes().get(self.t.me)
+        return target if target in self.t.alive else None
+
+    def _weak_case_pushers(self) -> list[tuple[int, int, int]]:
+        """(pusher, target, count) for players who pushed the same target 2+ times today with only silence /
+        "no read" as the reason. Pushing a weak case hard is a mild wolf tell (SITUATIONS.md, Day-1 tells)."""
+        t = self.t
+        counts: dict[tuple[int, int], int] = {}
+        for m in t.today_messages(public_only=True):
+            if m.sender == t.me or not _SILENCE_REASON.search(m.content) or not _SUSPICION_WORDS.search(m.content):
+                continue
+            for target in set(find_seats(m.content)):
+                if target != m.sender and target in t.alive:
+                    counts[(m.sender, target)] = counts.get((m.sender, target), 0) + 1
+        out = [(p, tg, n) for (p, tg), n in counts.items() if n >= 2 and p in t.alive]
+        return sorted(out, key=lambda x: -x[2])
+
+    def _claim_notes(self) -> list[str]:
+        claims = self._public_claims()
+        if not claims:
+            return []
+        lines = []
+        for c, info in sorted(claims.items(), key=lambda kv: kv[1]["seq"]):
+            res = ", ".join(f"{seat_label(s)} {r}{' (you)' if s == self.t.me else ''}" for s, r in info["results"].items())
+            st = self._claim_status(c, info)
+            label = {"confirmed": "CONFIRMED (died as seer)", "exposed": "EXPOSED as fake",
+                     "lies_about_me": "LYING (calls you a wolf)", "open": "unconfirmed"}[st]
+            if self.t.role == "seer" and st != "confirmed":
+                label = "LYING (you are the seer)"
+            lines.append(f"PUBLIC SEER CLAIM: {seat_label(c)} claimed seer on day {info['day']}; results: {res or 'none stated'}; "
+                         f"status: {label}.")
+        if self.t.role == "villager":
+            vote, avoid = self._claim_view()
+            for s, reason in vote:
+                lines.append(f"From the seer claims: vote {seat_label(s)}. Reason: {reason}.")
+            for s, reason in avoid.items():
+                lines.append(f"From the seer claims: do NOT vote {seat_label(s)}. Reason: {reason}.")
+        return lines
 
     def _seer_claim_recommendation(self) -> str | None:
         """When to claim, as advice with its reasoning (SITUATIONS.md, Seer). The model decides."""
@@ -197,6 +413,8 @@ class WerewolfAgent:
         for attempt in range(2):
             left = timeout - (self.clock() - started)
             answer = self.llm.ask(self._system(), prompt, schema, timeout=left, model=model)
+            self._glog(t="decision", task=task, options=options, recs=recs,
+                       choice=(answer or {}).get("choice"), why=(answer or {}).get("why"), model_answered=bool(answer))
             if not answer:
                 return None
             choice = answer.get("choice")
@@ -214,6 +432,10 @@ class WerewolfAgent:
 
     # ============================================================ discussion
     def choose_message(self, state: GameState, context: DecisionContext):
+        self.session_id = self.session_id or getattr(context, "session_id", None)
+        return self._choose_message(state, context)
+
+    def _choose_message(self, state: GameState, context: DecisionContext):
         """One discussion move, chosen by the model: speak, send a private message, wait, or end.
 
         The code consults the model whenever something new happens (the day opens, a message arrives,
@@ -264,6 +486,8 @@ class WerewolfAgent:
                 return self._scheduled_fallback(plan, left)
             action = answer.get("action")
             log.info("Model discussion move: %s (%s)", action, answer.get("why", ""))
+            self._glog(t="discussion", action=action, to=answer.get("recipient"), message=answer.get("message"),
+                       why=answer.get("why"), seconds_left=left, recs=recs)
             problem = None
             if action in ("speak", "private") and not (answer.get("message") or "").strip():
                 problem = "a message is needed for that action"
@@ -304,9 +528,10 @@ class WerewolfAgent:
         spoke = {m.sender for m in t.today_messages(public_only=True) if m.sender != me}
         if plan.public_sent == 0 and left > CONSOLIDATE_AT:
             if not spoke and t.day == 1:
-                recs.append("Nobody has spoken yet. Recommended: speak now, but only to invite everyone to share their "
-                            "lean; give your own read once a few players have spoken. Reason: you have no behavior to "
-                            "point to yet, and early messages steer a 12-player vote.")
+                recs.append("Nobody has spoken yet, so there is NO behavior to read. Recommended: speak now, but only to "
+                            "invite everyone to share their lean (e.g. \"No reads yet. Who's your lean and why?\"). Do NOT "
+                            "name a suspect or describe anyone's behavior: nothing has happened, and an invented reason "
+                            "gets you suspected. Give your own read once a few players have spoken.")
             else:
                 suggestion = self._rule_vote()
                 hint = f" Code's suggested lean: {seat_label(suggestion)}." if suggestion is not None else ""
@@ -316,22 +541,42 @@ class WerewolfAgent:
         elif not plan.named_lean and len(spoke) >= 3 and left > CONSOLIDATE_AT:
             recs.append("Several players have spoken and you haven't named a lean yet. Recommended: give your hedged lean "
                         "on one player with a concrete reason.")
+        if t.role != "wolf":
+            for pusher, target, n in self._weak_case_pushers()[:2]:
+                recs.append(f"Real evidence you can cite: {seat_label(pusher)} has pushed {seat_label(target)} {n} times "
+                            "today with only silence / \"no read\" as the reason. Pushing a weak case hard is a "
+                            "playbook tell; it is a better reason than anyone's silence.")
         accusers = [m for m in new if me in find_seats(m.content) and _SUSPICION_WORDS.search(m.content)]
         if accusers:
             recs.append(f"{seat_label(accusers[-1].sender)} just raised suspicion of you. Recommended: answer calmly with "
                         "your checkable record and redirect to your best suspect with a reason. Reason: a bare denial "
                         "gives the table nowhere else to go.")
-        claims = [m for m in new if _SEER_CLAIM.search(m.content)]
+        claims = [m for m in new if not m.private and _is_seer_claim(m.content)]
         if claims:
             recs.append(f"{seat_label(claims[-1].sender)} just made a seer claim. Recommended: respond as your playbook "
                         "says for your role (seer claims and counterclaims).")
         recs.extend(self._private_recommendations(plan))
         if left <= CONSOLIDATE_AT and not plan.consolidated:
             suggestion = self._rule_vote()
-            hint = f" Code's suggested name: {seat_label(suggestion)}." if suggestion is not None else ""
-            recs.append("The discussion closes in about 30 seconds. Recommended: speak now with exactly "
-                        "\"Consolidating: vote PX.\" naming the one player the table should all vote for. Reason: hidden "
-                        "votes split easily, and a split vote helps the wolves." + hint)
+            others_tally: dict[int, int] = {}
+            for voter, target in t.announced_votes().items():
+                if voter != me:
+                    others_tally[target] = others_tally.get(target, 0) + 1
+            if others_tally:
+                tally_text = ", ".join(f"{seat_label(s)}={n}" for s, n in
+                                       sorted(others_tally.items(), key=lambda kv: -kv[1]))
+                hint = f" Votes announced by other players: {tally_text}."
+                hint += f" Code's suggested name: {seat_label(suggestion)}." if suggestion is not None else ""
+                recs.append("The discussion closes in about 30 seconds. Recommended: speak now with exactly "
+                            "\"Consolidating: vote PX.\" naming the frontrunner the table should all vote for (unless "
+                            "it's a player cleared by a trusted seer claim). Reason: hidden votes split easily, and a "
+                            "split vote helps the wolves." + hint)
+            else:
+                hint = f" Code's suggested name: {seat_label(suggestion)}." if suggestion is not None else ""
+                recs.append("The discussion closes in about 30 seconds and no other player has announced a vote, so "
+                            "there is no frontrunner to consolidate on. Recommended: state your own vote once, with the "
+                            "real reason from the chat or record (\"I'm voting PX because ...\"). Don't write "
+                            "\"Consolidating\" and don't claim others back it." + hint)
         elif plan.consolidated or left <= STOP_TALKING_AT:
             recs.append("Recommended: end your discussion now unless something urgent came up. Reason: the vote starts "
                         "sooner once everyone has ended.")
@@ -393,7 +638,10 @@ class WerewolfAgent:
             plan.consolidated = True
             target = self._rule_vote()
             if target is not None:
-                return self._public(plan, f"Consolidating: vote {seat_label(target)}.") or WAIT
+                backed = any(v != self.t.me for v, tg in self.t.announced_votes().items() if tg == target)
+                text = (f"Consolidating: vote {seat_label(target)}." if backed
+                        else f"I'm voting {seat_label(target)}.")
+                return self._public(plan, text) or WAIT
             return WAIT
         room = MESSAGES_PER_DAY - plan.total - 1
         if plan.public_sent == 0 and room > 0:
@@ -469,6 +717,8 @@ class WerewolfAgent:
                 return "No info yet. What's everyone's lean? I'll name mine once a few of you have spoken."
             if target is None:
                 return "What's everyone's lean? Let's agree on one name early so the vote doesn't split."
+            if not self.t.votes:
+                return f"Weak read: {seat_label(target)}, no hard evidence yet. Open to better reads. What's everyone's lean?"
             return f"Weak read: {seat_label(target)}, based on the vote record so far. Open to better reads. What's everyone's lean?"
         return None
 
@@ -482,7 +732,7 @@ class WerewolfAgent:
         for m in t.messages.values():
             if m.private or m.sender not in threat:
                 continue
-            if _SEER_CLAIM.search(m.content):
+            if _is_seer_claim(m.content):
                 threat[m.sender] += 100.0
             for s in find_seats(m.content):
                 threat[m.sender] += 1.0 if s in wolves else -0.3
@@ -522,16 +772,38 @@ class WerewolfAgent:
                    else "they claimed seer to you or the table, and you are the seer")
             recs.append(f"STRONGLY RECOMMENDED: vote {seat_label(s)}. Reason: {why}. It is the surest correct "
                         "elimination available.")
+        claim_vote, claim_avoid = self._claim_view()
+        for s, reason in claim_vote:
+            if s in t.alive and s not in known:
+                known.append(s)
+                recs.append(f"STRONGLY RECOMMENDED: vote {seat_label(s)}. Reason: {reason}.")
+        for s, reason in claim_avoid.items():
+            recs.append(f"Do NOT vote {seat_label(s)}. Reason: {reason}.")
         cleared = [s for s, r in t.seer_results.items() if r == "villager" and s in t.alive]
         if cleared:
             recs.append(f"Avoid {', '.join(map(seat_label, cleared))}: your checks show they are villagers.")
         suggested = self._rule_vote()
         tally = t.tally()
+        mine = self._my_announced_vote()
         if not known and suggested is not None:
             n = tally.get(suggested, 0)
-            reason = (f"the frontrunner with {n} announced votes; joining keeps the village vote from splitting"
-                      if n >= 3 else "your highest wolf probability from the vote record")
+            if n >= 3 or (self._no_evidence_yet() and n >= 2):
+                reason = f"the frontrunner with {n} announced votes; joining keeps the village vote from splitting"
+            elif suggested == mine:
+                reason = "the vote you announced in chat; switching without a new reason looks inconsistent"
+            elif self._no_evidence_yet():
+                reason = ("no vote record or reveals exist yet, so this is only the most-named plausible suspect; "
+                          "weigh the chat")
+            else:
+                reason = "your highest wolf probability from the vote record"
             recs.append(f"Suggested: vote {seat_label(suggested)}. Reason: {reason}.")
+        if mine is not None and mine != suggested and mine not in claim_avoid:
+            recs.append(f"You announced \"vote {seat_label(mine)}\" in chat. Voting someone else is fine if a frontrunner "
+                        "or a seer claim gives a reason, but otherwise stay with it: the revealed votes show who said "
+                        "one thing and did another.")
+        for pusher, target, n in self._weak_case_pushers()[:2]:
+            recs.append(f"Tell: {seat_label(pusher)} pushed {seat_label(target)} {n} times today with only silence / "
+                        "\"no read\" as the reason. Pushing a weak case hard is a mild wolf tell (playbook Day-1 tells).")
         recs.append("Abstaining is not recommended: it does not prevent an elimination, it lets the wolves' votes decide it.")
         return recs, suggested
 
@@ -583,14 +855,22 @@ class WerewolfAgent:
             return None
         if t.role == "wolf":
             return self._wolf_vote_recommendations(others)[1]
+        claim_vote, claim_avoid = self._claim_view()
         known = [s for s, r in t.seer_results.items() if r == "wolf" and s in t.alive] + [
-            s for s in self.known_wolves if s in t.alive]
+            s for s in self.known_wolves if s in t.alive] + [s for s, _ in claim_vote if s in t.alive]
         if known:
             return known[0]
-        excluded = {s for s, r in t.seer_results.items() if r == "villager"}
+        excluded = {s for s, r in t.seer_results.items() if r == "villager"} | set(claim_avoid)
         candidates = [s for s in others if s not in excluded] or others
         probs = t.wolf_probabilities()
         tally = {s: n for s, n in t.tally().items() if s in candidates}
+        if self._no_evidence_yet():
+            # Day 1: scores are only priors, so follow the table, then our own announced vote.
+            if tally and max(tally.values()) >= 2:
+                return max(tally, key=lambda s: (tally[s], probs.get(s, 0.0), -s))
+            mine = self._my_announced_vote()
+            if mine in candidates:
+                return mine
         if tally:
             ranked_by_prob = sorted(candidates, key=lambda s: probs.get(s, 0.0))
             bottom_third = set(ranked_by_prob[: len(ranked_by_prob) // 3])
@@ -611,6 +891,12 @@ class WerewolfAgent:
 
     # ================================================================ actions
     def choose_action(self, state: GameState, context: DecisionContext):
+        self.session_id = self.session_id or getattr(context, "session_id", None)
+        action = self._choose_action(state, context)
+        self._glog(t="action", label=getattr(action, "label", None))
+        return action
+
+    def _choose_action(self, state: GameState, context: DecisionContext):
         self._update(state)
         legal = self._legal_seats(state)
         abstain = next((a for a in state.legal_actions if (a.label or "").lower() == "abstain"), None)
@@ -641,7 +927,9 @@ class WerewolfAgent:
             ok = [s for s in legal if s not in t.allies] or list(legal)
             return self._wolf_threats(ok)[0] if ok else next(iter(legal))
         probs = t.wolf_probabilities()
-        return max(legal, key=lambda s: (probs.get(s, 0.0), -s))
+        avoid = set(self._claim_view()[1]) | {s for s, r in t.seer_results.items() if r == "villager"}
+        pool = [s for s in legal if s not in avoid and s != t.me] or list(legal)
+        return max(pool, key=lambda s: (probs.get(s, 0.0), -s))
 
     def _agreed_kill(self, legal: dict[int, LegalAction]) -> int | None:
         """The seat all wolves agreed on: the earliest proposal (a partner's or ours), else our backup."""

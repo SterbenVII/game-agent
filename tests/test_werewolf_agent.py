@@ -468,3 +468,200 @@ def test_wolf_chances_are_shown_to_the_model():
     t = Tracker()
     t.update(raw_state(), "")
     assert "Chance of being a wolf" in t.facts()
+
+
+# ------------------------------------------------------------ public seer claims
+def _day2_with_p3_suspicious(me=0, role="VILLAGER"):
+    """Day 2: P3 and P4 voted out villager P5 on day 1, so the vote record makes P3 the top suspect."""
+    alive = [s for s in range(N) if s != 5]
+    votes = [(1, {3: 5, 4: 5, 6: 5, 0: 7, 1: 7, 2: 7}, 5)]
+    return raw_state(me=me, role=role, day=2, alive=alive, dead=[(1, 5, "villager", "vote")], votes=votes,
+                     seconds_left=90), alive
+
+
+def test_villager_does_not_vote_an_uncontested_seer_who_cleared_it():
+    a = WerewolfAgent(llm=NoLLM())
+    raw, alive = _day2_with_p3_suspicious()
+    a.choose_message(make_state(raw, messages=[msg(1, 2, "I think P3 is sus")], phase="messaging"), ctx())
+    assert a._rule_vote() == 3  # without the claim, the vote record points at P3
+    a.choose_message(make_state(raw, messages=[msg(2, 3, "I am the seer. N1: P0 villager.")], phase="messaging"), ctx())
+    choice = a.choose_action(make_state(raw, vote_actions(0, alive)), ctx())
+    assert choice.label != "Vote to eliminate Player3"
+    notes = a._private_notes()
+    assert "PUBLIC SEER CLAIM: P3" in notes and "do NOT vote P3" in notes
+
+
+def test_villager_votes_the_wolf_an_uncontested_seer_named():
+    a = WerewolfAgent(llm=NoLLM())
+    raw, alive = _day2_with_p3_suspicious()
+    m = msg(1, 3, "Seer here. N1: P8 villager. N2: P9 wolf. Vote P9.")
+    a.choose_message(make_state(raw, messages=[m], phase="messaging"), ctx())
+    choice = a.choose_action(make_state(raw, vote_actions(0, alive)), ctx())
+    assert choice.label == "Vote to eliminate Player9"
+    assert 8 in a._claim_view()[1]
+
+
+def test_villager_votes_a_claimant_who_calls_it_a_wolf():
+    a = WerewolfAgent(llm=NoLLM())
+    raw, alive = _day2_with_p3_suspicious()
+    a.choose_message(make_state(raw, messages=[msg(1, 7, "I'm the seer, N1: P0 is a wolf")], phase="messaging"), ctx())
+    choice = a.choose_action(make_state(raw, vote_actions(0, alive)), ctx())
+    assert choice.label == "Vote to eliminate Player7"
+
+
+def test_two_claimants_villager_votes_the_later_one():
+    a = WerewolfAgent(llm=NoLLM())
+    raw, alive = _day2_with_p3_suspicious()
+    msgs = [msg(1, 3, "I am the seer. N1: P8 wolf."), msg(2, 8, "No, I am the seer. N1: P3 wolf.")]
+    a.choose_message(make_state(raw, messages=msgs, phase="messaging"), ctx())
+    choice = a.choose_action(make_state(raw, vote_actions(0, alive)), ctx())
+    assert choice.label == "Vote to eliminate Player8"
+
+
+def test_claim_from_a_player_who_died_as_non_seer_is_exposed():
+    alive = [s for s in range(N) if s not in (5, 3)]
+    raw = raw_state(day=3, alive=alive, dead=[(1, 5, "villager", "vote"), (2, 3, "wolf", "vote")], seconds_left=90)
+    a = WerewolfAgent(llm=NoLLM())
+    m = msg(1, 3, "I am the seer. N1: P6 villager.")
+    a.choose_message(make_state(raw, messages=[m], phase="messaging"), ctx())
+    vote, avoid = a._claim_view()
+    assert vote == [] and avoid == {}  # a fake's clears count for nothing
+    assert "EXPOSED" in a._private_notes()
+
+
+def test_wolf_vote_logic_ignores_claim_view():
+    a = WerewolfAgent(llm=NoLLM())
+    raw = raw_state(role="WOLF", extra_obs="Your fellow wolves: Player4, Player9", day=2, seconds_left=90)
+    a.choose_message(make_state(raw, messages=[msg(1, 3, "I am the seer. N1: P4 wolf.")], phase="messaging"), ctx())
+    assert a._claim_view() == ([], {})
+    assert "PUBLIC SEER CLAIM: P3" in a._private_notes()
+
+
+def test_parse_seer_results_formats():
+    from agent.werewolf.agent import _parse_seer_results
+    assert _parse_seer_results("N1: P4 (you) villager. N2: P7 is a wolf") == {4: "villager", 7: "wolf"}
+    assert _parse_seer_results("I cleared P2, P9 = werewolf, P1 is town") == {2: "villager", 9: "wolf", 1: "villager"}
+    assert _parse_seer_results("P5 is not a wolf, good point P6") == {}
+
+
+# ------------------------------------------------- honest evidence and consolidation
+def test_prompt_forbids_invented_evidence_and_silence_as_a_tell():
+    sp = system_prompt("villager")
+    assert "Never invent" in sp and "Silence or being quiet is not evidence" in sp
+    assert "P7 dodged the first question" not in sp  # the old example the model copied word for word
+
+
+def test_consolidation_advice_without_announced_votes_is_just_your_own_vote():
+    llm = CannedLLM({"action": "wait", "why": "x"})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(phase="day_vote", seconds_left=25)
+    a.choose_message(make_state(raw, messages=[msg(1, 3, "no read yet"), msg(2, 4, "hmm")], phase="messaging"), ctx())
+    prompt = llm.calls[-1][1]
+    assert "no other player has announced a vote" in prompt
+    assert "Votes announced by other players" not in prompt
+
+
+def test_consolidation_advice_shows_others_announced_votes():
+    llm = CannedLLM({"action": "wait", "why": "x"})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(phase="day_vote", seconds_left=25)
+    msgs = [msg(1, 3, "vote P7"), msg(2, 4, "vote P7"), msg(3, 5, "vote P9")]
+    a.choose_message(make_state(raw, messages=msgs, phase="messaging"), ctx())
+    prompt = llm.calls[-1][1]
+    assert "Votes announced by other players: P7=2, P9=1" in prompt
+
+
+def test_fallback_consolidation_only_when_others_back_the_name():
+    a = WerewolfAgent(llm=NoLLM())
+    raw = raw_state(phase="day_vote", seconds_left=25)
+    out = a.choose_message(make_state(raw, messages=[msg(1, 3, "no read")], phase="messaging"), ctx())
+    assert isinstance(out, SendMessage) and out.content.startswith("I'm voting P")
+
+
+def test_game_log_records_chat_decisions_and_deaths(tmp_path):
+    import json as _json
+    llm = CannedLLM({"choice": 7, "why": "P7 pushed a revealed villager."})
+    a = WerewolfAgent(llm=llm, log_dir=str(tmp_path))
+    alive = [s for s in range(N) if s != 5]
+    raw = raw_state(day=2, alive=alive, dead=[(1, 5, "villager", "vote")], votes=[(1, {7: 5}, 5)], seconds_left=90)
+    a.choose_action(make_state(raw, vote_actions(0, alive), messages=[msg(1, 3, "vote P7")]), ctx())
+    files = list(tmp_path.iterdir())
+    assert len(files) == 1 and files[0].name.endswith("-P0.jsonl")
+    events = [_json.loads(line) for line in files[0].read_text().splitlines()]
+    kinds = [e["t"] for e in events]
+    assert kinds[:2] == ["start", "chat"] and "death" in kinds and "votes" in kinds
+    d = next(e for e in events if e["t"] == "decision")
+    assert d["choice"] == 7 and "revealed villager" in d["why"]
+    assert events[-1]["t"] == "action" and events[-1]["label"] == "Vote to eliminate Player7"
+
+
+def test_no_log_file_without_a_log_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    a = WerewolfAgent(llm=NoLLM())
+    a.choose_action(make_state(raw_state(), vote_actions(0, range(N))), ctx())
+    assert list(tmp_path.iterdir()) == []
+
+
+# ------------------------------------------------------------- from games d153a9ae / fbf5243f
+def test_asking_the_seer_is_not_a_seer_claim():
+    from agent.werewolf.agent import _is_seer_claim
+    assert not _is_seer_claim("Seer, could you share the night's read? It would help us decide on a target.")
+    assert not _is_seer_claim("Does anyone have a seer claim?")
+    assert not _is_seer_claim("I'm not the seer, but P3 is sus")
+    assert not _is_seer_claim("I checked the votes, P4 looks off")
+    assert _is_seer_claim("I am the seer – I investigated Player1 and they are a wolf.")
+    assert _is_seer_claim("Seer. N1: P4 villager. N2: P9 wolf.")
+    assert _is_seer_claim("Seer here, P3 is a wolf")
+
+
+def test_seer_agent_does_not_treat_a_question_to_the_seer_as_a_fake_claim():
+    a = WerewolfAgent(llm=NoLLM())
+    raw = raw_state(role="SEER", extra_obs="Night 1 result: Player4 is a villager.", day=1, seconds_left=90)
+    a.choose_message(make_state(raw, messages=[msg(1, 6, "Seer, could you share the night's read?")],
+                                phase="messaging"), ctx())
+    assert 6 not in a.known_wolves
+    assert a._public_claims() == {}
+
+
+def test_day1_suggestion_follows_own_announced_vote_not_priors():
+    llm = CannedLLM({"choice": -5, "why": "x"})  # invalid answers: we only inspect the prompt
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(day=1, seconds_left=40)
+    a.choose_message(make_state(raw, messages=[msg(1, 0, "I'm voting P5 because of X"), msg(2, 3, "no read")],
+                                phase="messaging"), ctx())
+    assert a._rule_vote() == 5
+    recs, suggested = a._vote_recommendations()
+    assert suggested == 5 and "vote record" not in " ".join(recs)
+
+
+def test_day1_suggestion_prefers_a_two_vote_frontrunner_over_own_vote():
+    a = WerewolfAgent(llm=NoLLM())
+    raw = raw_state(day=1, seconds_left=40)
+    msgs = [msg(1, 0, "I'm voting P5"), msg(2, 3, "vote P7"), msg(3, 4, "vote P7 too")]
+    a.choose_message(make_state(raw, messages=msgs, phase="messaging"), ctx())
+    recs, suggested = a._vote_recommendations()
+    assert suggested == 7
+    assert any('You announced "vote P5"' in r for r in recs)
+
+
+def test_weak_case_pusher_is_flagged():
+    a = WerewolfAgent(llm=NoLLM())
+    raw = raw_state(day=1, seconds_left=40)
+    msgs = [msg(1, 1, "I lean toward Player3 as a wolf: they haven't spoken much."),
+            msg(2, 1, "I also suspect Player3: they've stayed silent."),
+            msg(3, 5, "no read yet")]
+    a.choose_message(make_state(raw, messages=msgs, phase="messaging"), ctx())
+    assert a._weak_case_pushers() == [(1, 3, 2)]
+    recs, _ = a._vote_recommendations()
+    assert any(r.startswith("Tell: P1 pushed P3 2 times") for r in recs)
+
+
+def test_game_log_writes_each_chat_message_once(tmp_path):
+    import json as _json
+    a = WerewolfAgent(llm=NoLLM(), log_dir=str(tmp_path))
+    raw = raw_state(day=1, seconds_left=90)
+    m = msg(1, 3, "hello")
+    for _ in range(3):  # the runtime can hand us the same message again
+        a.choose_message(make_state(raw, messages=[m], phase="messaging"), ctx())
+    lines = [_json.loads(x) for x in next(tmp_path.iterdir()).read_text().splitlines()]
+    assert sum(1 for e in lines if e["t"] == "chat") == 1

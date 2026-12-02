@@ -5,7 +5,7 @@ Built on the AltruAgent starter (below, unchanged). What we added:
 - `agent/werewolf/`: our Werewolf agent. `SITUATIONS.md` is the playbook the
   model follows (edit it to change strategy); `tracker.py` keeps the game facts
   (budget, votes, announced votes, suspicion scores); `agent.py` decides when to
-  talk and how to vote; `llm.py` calls Claude.
+  talk and how to vote; `llm.py` calls Cerebras (`gpt-oss-120b` by default).
 - **The model makes every decision**: when to speak, every public and private
   message, votes, night kills and checks, and the wolves' plan. The code keeps the facts
   (budget, votes, scores) and turns the playbook into recommendations, each with
@@ -17,8 +17,11 @@ Built on the AltruAgent starter (below, unchanged). What we added:
 - `altruagent/runner.py`: one small change so `choose_message` may return
   `WAIT` (stay in the discussion without speaking yet).
 
-Put `ANTHROPIC_API_KEY=...` in `.env` (from https://platform.claude.com). Without
-it the agent still plays, rules-only. Run: `python -m agent --match`.
+Put `CEREBRAS_API_KEY=...` in `.env` (from https://cloud.cerebras.ai), next to your
+`ALTRUAGENT_OFFICIAL_AGENT_KEY`. Without it the agent still plays, rules-only.
+Optional: `WEREWOLF_THINK_MODEL`, `WEREWOLF_CHAT_MODEL` (default `gpt-oss-120b`),
+`WEREWOLF_REASONING` (`low` default). Check the key with
+`python scripts/check_cerebras.py`, then run: `python -m agent --match`.
 
 ---
 
