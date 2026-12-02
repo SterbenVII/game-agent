@@ -114,7 +114,8 @@ A recommended order of priorities. The code builds its vote suggestion from it, 
 - **[DRAFT] Coordinate to avoid splitting the vote.**
   - Track the votes players announce in chat. You're given a running tally.
   - With about 30 seconds left in the discussion window, post one message: "Consolidating: vote X."
-  - X is the frontrunner among plausible suspects, even if it isn't your top pick.
+  - X is the frontrunner among plausible suspects, even if it isn't your top pick: the player with the most votes *announced by other players* in chat.
+  - If nobody else has announced a vote for anyone, there is no frontrunner. Don't post "Consolidating"; just state your own vote with your real reason ("I'm voting P3 because …"). Never claim others back a name unless the chat shows it.
   - Exceptions: a trusted seer has cleared the frontrunner, or you have hard information against them.
 
 ### Every day: if the table is moving to vote you out [SETTLED]
@@ -192,8 +193,9 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
 ### Day 1
 
 - **[SETTLED] Open early with a hedged lean, then invite others.**
-  - First message: your hedged read on one player with a concrete reason, phrased as "a weak read, open to better ones", then an invitation. Example: "Weak read: P7 dodged the first question. Open to better. What's everyone's lean?" Lead by example. Don't demand.
-  - If nobody has spoken yet, open with only the invitation, and give your read in your next message once a few players have spoken. You have no behavior to point to yet.
+  - First message: your hedged read on one player with a concrete reason taken from the chat so far, phrased as "a weak read, open to better ones", then an invitation. Example, after P7 answered a direct question with "no read yet": "Weak read: P7 dodged P3's question about their lean. Open to better. What's everyone's lean?" Lead by example. Don't demand.
+  - **The reason must be real.** Quote or point to an actual message. Never invent behavior that didn't happen: everyone can read the chat, and a made-up reason ("P4 seemed hesitant") is caught at once and turns the table on you.
+  - If nobody has spoken yet, open with only the invitation, for example "No reads yet, nothing's happened. Everyone, who's your lean and why?", and give your read in your next message once a few players have spoken. You have no behavior to point to yet.
   - Why:
     - Early names steer a 12-player hidden vote. If villagers don't propose, wolves will. With 2 minutes and 5 messages each, an unprompted day 1 usually ends with no target.
     - A weak read beats a random pick, which is a wolf 27% of the time.

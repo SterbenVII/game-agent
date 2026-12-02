@@ -17,7 +17,9 @@ private), how to vote, whom to kill or investigate. The code:
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import random
 import re
 import time
@@ -89,8 +91,15 @@ class DayPlan:
 
 
 class WerewolfAgent:
-    def __init__(self, llm: CerebrasLLM | None = None, rng: random.Random | None = None, clock=time.monotonic):
+    def __init__(self, llm: CerebrasLLM | None = None, rng: random.Random | None = None, clock=time.monotonic,
+                 log_dir: str | None = None):
         self.t = Tracker()
+        self.log_dir = log_dir           # where to write this game's log (None = no log file)
+        self.session_id: str | None = None
+        self._log_path: str | None = None
+        self._logged_deaths = 0
+        self._logged_votes = 0
+        self._logged_role = False
         self.llm = llm if llm is not None else CerebrasLLM()
         self.rng = rng or random.Random()
         self.clock = clock
@@ -103,6 +112,7 @@ class WerewolfAgent:
     # ================================================================ helpers
     def _update(self, state: GameState) -> DayPlan:
         self.t.update(state.raw or {}, state.observation, state.new_messages)
+        self._log_state(state)
         for m in self.t.private_to_me():
             if _SEER_CLAIM.search(m.content) and m.sender not in self.private_seer_claims:
                 self.private_seer_claims[m.sender] = m.content
@@ -128,6 +138,49 @@ class WerewolfAgent:
 
     def _system(self) -> str:
         return system_prompt(self.t.role or "villager")
+
+    # ================================================================ game log
+    def _glog(self, **event) -> None:
+        """Append one event to this game's log file (logs/werewolf-<time>-<session>-P<seat>.jsonl). Never raises."""
+        if not self.log_dir:
+            return
+        try:
+            if self._log_path is None:
+                os.makedirs(self.log_dir, exist_ok=True)
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                sid = (self.session_id or "game")[:8]
+                seat = f"P{self.t.me}" if self.t.me is not None else "P"
+                self._log_path = os.path.join(self.log_dir, f"werewolf-{stamp}-{sid}-{seat}.jsonl")
+            event = {"day": self.t.day, "phase": self.t.engine_phase, **event}
+            with open(self._log_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        except Exception:  # a log problem must never cost a move
+            log.debug("game log write failed", exc_info=True)
+
+    def _log_state(self, state: GameState) -> None:
+        if not self.log_dir:
+            return
+        t = self.t
+        if not self._logged_role and t.role:
+            self._logged_role = True
+            self._glog(t="start", session=self.session_id, me=t.me, role=t.role, allies=t.allies,
+                       players=t.n_players, model=getattr(self.llm, "think_model", None),
+                       reasoning=getattr(self.llm, "reasoning_effort", None))
+        for m in state.new_messages or []:
+            self._glog(t="chat", sender=m.sender, to=list(m.recipients or []), text=m.content)
+        if len(t.deaths) > self._logged_deaths:
+            for d in t.deaths[self._logged_deaths:]:
+                self._glog(t="death", seat=d.seat, role=d.role, cause=d.cause, on_day=d.day)
+            self._logged_deaths = len(t.deaths)
+        if len(t.votes) > self._logged_votes:
+            for dv in t.votes[self._logged_votes:]:
+                self._glog(t="votes", on_day=dv.day, votes={str(k): v for k, v in dv.votes.items()},
+                           eliminated=dv.eliminated)
+            self._logged_votes = len(t.votes)
+        if state.is_terminal or (state.raw or {}).get("game_state", {}).get("winner"):
+            self._glog(t="end", winner=(state.raw or {}).get("game_state", {}).get("winner"), returns=state.returns,
+                       llm_calls=getattr(self.llm, "calls", None), prompt_tokens=getattr(self.llm, "prompt_tokens", None),
+                       completion_tokens=getattr(self.llm, "completion_tokens", None))
 
     def _context(self, extra: str = "") -> str:
         notes = self._private_notes()
@@ -313,6 +366,8 @@ class WerewolfAgent:
         for attempt in range(2):
             left = timeout - (self.clock() - started)
             answer = self.llm.ask(self._system(), prompt, schema, timeout=left, model=model)
+            self._glog(t="decision", task=task, options=options, recs=recs,
+                       choice=(answer or {}).get("choice"), why=(answer or {}).get("why"), model_answered=bool(answer))
             if not answer:
                 return None
             choice = answer.get("choice")
@@ -330,6 +385,10 @@ class WerewolfAgent:
 
     # ============================================================ discussion
     def choose_message(self, state: GameState, context: DecisionContext):
+        self.session_id = self.session_id or getattr(context, "session_id", None)
+        return self._choose_message(state, context)
+
+    def _choose_message(self, state: GameState, context: DecisionContext):
         """One discussion move, chosen by the model: speak, send a private message, wait, or end.
 
         The code consults the model whenever something new happens (the day opens, a message arrives,
@@ -380,6 +439,8 @@ class WerewolfAgent:
                 return self._scheduled_fallback(plan, left)
             action = answer.get("action")
             log.info("Model discussion move: %s (%s)", action, answer.get("why", ""))
+            self._glog(t="discussion", action=action, to=answer.get("recipient"), message=answer.get("message"),
+                       why=answer.get("why"), seconds_left=left, recs=recs)
             problem = None
             if action in ("speak", "private") and not (answer.get("message") or "").strip():
                 problem = "a message is needed for that action"
@@ -420,9 +481,10 @@ class WerewolfAgent:
         spoke = {m.sender for m in t.today_messages(public_only=True) if m.sender != me}
         if plan.public_sent == 0 and left > CONSOLIDATE_AT:
             if not spoke and t.day == 1:
-                recs.append("Nobody has spoken yet. Recommended: speak now, but only to invite everyone to share their "
-                            "lean; give your own read once a few players have spoken. Reason: you have no behavior to "
-                            "point to yet, and early messages steer a 12-player vote.")
+                recs.append("Nobody has spoken yet, so there is NO behavior to read. Recommended: speak now, but only to "
+                            "invite everyone to share their lean (e.g. \"No reads yet. Who's your lean and why?\"). Do NOT "
+                            "name a suspect or describe anyone's behavior: nothing has happened, and an invented reason "
+                            "gets you suspected. Give your own read once a few players have spoken.")
             else:
                 suggestion = self._rule_vote()
                 hint = f" Code's suggested lean: {seat_label(suggestion)}." if suggestion is not None else ""
@@ -444,10 +506,25 @@ class WerewolfAgent:
         recs.extend(self._private_recommendations(plan))
         if left <= CONSOLIDATE_AT and not plan.consolidated:
             suggestion = self._rule_vote()
-            hint = f" Code's suggested name: {seat_label(suggestion)}." if suggestion is not None else ""
-            recs.append("The discussion closes in about 30 seconds. Recommended: speak now with exactly "
-                        "\"Consolidating: vote PX.\" naming the one player the table should all vote for. Reason: hidden "
-                        "votes split easily, and a split vote helps the wolves." + hint)
+            others_tally: dict[int, int] = {}
+            for voter, target in t.announced_votes().items():
+                if voter != me:
+                    others_tally[target] = others_tally.get(target, 0) + 1
+            if others_tally:
+                tally_text = ", ".join(f"{seat_label(s)}={n}" for s, n in
+                                       sorted(others_tally.items(), key=lambda kv: -kv[1]))
+                hint = f" Votes announced by other players: {tally_text}."
+                hint += f" Code's suggested name: {seat_label(suggestion)}." if suggestion is not None else ""
+                recs.append("The discussion closes in about 30 seconds. Recommended: speak now with exactly "
+                            "\"Consolidating: vote PX.\" naming the frontrunner the table should all vote for (unless "
+                            "it's a player cleared by a trusted seer claim). Reason: hidden votes split easily, and a "
+                            "split vote helps the wolves." + hint)
+            else:
+                hint = f" Code's suggested name: {seat_label(suggestion)}." if suggestion is not None else ""
+                recs.append("The discussion closes in about 30 seconds and no other player has announced a vote, so "
+                            "there is no frontrunner to consolidate on. Recommended: state your own vote once, with the "
+                            "real reason from the chat or record (\"I'm voting PX because ...\"). Don't write "
+                            "\"Consolidating\" and don't claim others back it." + hint)
         elif plan.consolidated or left <= STOP_TALKING_AT:
             recs.append("Recommended: end your discussion now unless something urgent came up. Reason: the vote starts "
                         "sooner once everyone has ended.")
@@ -509,7 +586,10 @@ class WerewolfAgent:
             plan.consolidated = True
             target = self._rule_vote()
             if target is not None:
-                return self._public(plan, f"Consolidating: vote {seat_label(target)}.") or WAIT
+                backed = any(v != self.t.me for v, tg in self.t.announced_votes().items() if tg == target)
+                text = (f"Consolidating: vote {seat_label(target)}." if backed
+                        else f"I'm voting {seat_label(target)}.")
+                return self._public(plan, text) or WAIT
             return WAIT
         room = MESSAGES_PER_DAY - plan.total - 1
         if plan.public_sent == 0 and room > 0:
@@ -585,6 +665,8 @@ class WerewolfAgent:
                 return "No info yet. What's everyone's lean? I'll name mine once a few of you have spoken."
             if target is None:
                 return "What's everyone's lean? Let's agree on one name early so the vote doesn't split."
+            if not self.t.votes:
+                return f"Weak read: {seat_label(target)}, no hard evidence yet. Open to better reads. What's everyone's lean?"
             return f"Weak read: {seat_label(target)}, based on the vote record so far. Open to better reads. What's everyone's lean?"
         return None
 
@@ -735,6 +817,12 @@ class WerewolfAgent:
 
     # ================================================================ actions
     def choose_action(self, state: GameState, context: DecisionContext):
+        self.session_id = self.session_id or getattr(context, "session_id", None)
+        action = self._choose_action(state, context)
+        self._glog(t="action", label=getattr(action, "label", None))
+        return action
+
+    def _choose_action(self, state: GameState, context: DecisionContext):
         self._update(state)
         legal = self._legal_seats(state)
         abstain = next((a for a in state.legal_actions if (a.label or "").lower() == "abstain"), None)
