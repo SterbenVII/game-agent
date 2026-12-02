@@ -47,9 +47,6 @@ _SUSPICION_WORDS = re.compile(r"\b(wolf|wolves|sus\w*|suspicious|vote|lying|liar
 _SEER_CLAIM = re.compile(r"\b(i\s*'?a?m\s+(the\s+)?seer|i\s+am\s+(the\s+)?seer|seer\s+here|as\s+(the\s+)?seer|i\s+checked|seer\s+claim)\b", re.I)
 # Stricter: an explicit "I am the seer". Used where a match makes someone a certain wolf (we are the seer).
 _EXPLICIT_SEER_CLAIM = re.compile(r"(\b(i\s*'?m|i\s+am)\s+(the\s+)?seer\b|\bseer\s+here\b|^\s*seer\s*[.:,])", re.I)
-_WOLF_LEAKS = re.compile(
-    r"\b(fellow wolf|my partner|we wolves|as a wolf|i'?m a wolf|i am a wolf|my (wolf|pack)|other wolves? (and|&) (i|me))\b", re.I
-)
 
 
 @dataclass
@@ -123,26 +120,35 @@ class WerewolfAgent:
         notes = []
         for s, text in self.private_seer_claims.items():
             if self.t.role == "seer":
-                notes.append(f"{seat_label(s)} privately claimed seer to you, so {seat_label(s)} is certainly a wolf.")
+                notes.append(f"{seat_label(s)} privately claimed seer to you. You are the seer, so {seat_label(s)} is lying.")
             else:
                 notes.append(f"{seat_label(s)} privately sent you: \"{text}\" (unconfirmed until they die as seer).")
         if self.t.role == "seer":
-            directive = self._seer_claim_directive()
-            if directive:
-                notes.append(directive)
+            rec = self._seer_claim_recommendation()
+            if rec:
+                notes.append(rec)
         return "\n".join(notes)
 
-    def _seer_claim_directive(self) -> str | None:
+    def _seer_claim_recommendation(self) -> str | None:
+        """When to claim, as advice with its reasoning (SITUATIONS.md, Seer). The model decides."""
         t = self.t
         wolves_found = [s for s, r in t.seer_results.items() if r == "wolf" and s in t.alive] + [
             s for s in self.known_wolves if s in t.alive]
         living_clears = [s for s, r in t.seer_results.items() if r == "villager" and s in t.alive]
+        found = ", ".join(map(seat_label, wolves_found))
         if wolves_found and t.day >= 2:
-            return f"PLAYBOOK: claim seer TODAY with every result in order (you have found {', '.join(map(seat_label, wolves_found))})."
+            return (f"RECOMMENDATION: claim seer today and list every result in order (you know {found} is a wolf). "
+                    "Reason: in our simulations claiming the day after finding a wolf beat waiting, and a seer who "
+                    "dies unclaimed roughly halves the village's chances. Your death would also confirm your results.")
         if wolves_found and t.day == 1:
-            return "PLAYBOOK: do NOT claim today. Vote for the wolf you found, with a concrete public reason, and voice mild doubt about one other player."
+            return (f"RECOMMENDATION: don't claim today; vote {found} with a concrete public reason and voice mild doubt "
+                    "about one other player. Reason: claiming on day 2 beat day 1 by about 4-5 points of village win "
+                    "rate in our simulations, because you get a second check before the wolves kill you. Exception: "
+                    "claim at once if the vote turns toward you.")
         if t.day >= 3 and len(living_clears) >= 2:
-            return "PLAYBOOK: no wolf found by day 3 with 2+ living clears: claim seer today with every result in order."
+            return ("RECOMMENDATION: claim seer today with every villager result in order. Reason: with 2+ living "
+                    "clears on a table this small, removing them from the guessing pool raised the village win rate "
+                    "from about 27-40% to 32-48% in our simulations.")
         return None
 
     def _legal_seats(self, state: GameState) -> dict[int, LegalAction]:
@@ -157,18 +163,42 @@ class WerewolfAgent:
         return out
 
     def _clean(self, text: str) -> str | None:
+        """Platform limits only (50 words, 1024 characters). What to say is the model's decision."""
         text = " ".join((text or "").split())
         if not text:
             return None
         words = text.split(" ")
         if len(words) > WORD_LIMIT:
             text = " ".join(words[:WORD_LIMIT])
-        text = text[:1000]
-        if self.t.role == "wolf" and (_WOLF_LEAKS.search(text) or any(
-                re.search(rf"\bP(layer)?\s*{a}\b[^.]*\bwolf\b[^.]*\b(ally|partner|team)\b", text, re.I) for a in self.t.allies)):
-            log.warning("Blocked a message that could reveal our role.")
+        return text[:1000]
+
+    def _choose(self, task: str, options: list[int], recs: list[str], *, allow_abstain: bool = False,
+                timeout: float = DECISION_LLM_SECONDS, model: str | None = None):
+        """Ask the model to pick one option. Returns a seat, "abstain", or None (no answer: caller falls back).
+
+        `recs` are the code's recommendations, each with its reason. They inform the model; it decides."""
+        rec_text = "\n".join(f"- {r}" for r in recs) or "- (none)"
+        opts = ", ".join(map(seat_label, options)) + (", or abstain (-1)" if allow_abstain else "")
+        answer = self.llm.ask(
+            self._system(),
+            self._context(
+                "RECOMMENDATIONS (worked out by code from the playbook and the facts, each with its reason. "
+                f"They are strong advice, but the decision is yours):\n{rec_text}\n\nTASK: {task}\n"
+                f"Options: {opts}. Answer with a seat number."),
+            {"type": "object", "properties": {"choice": {"type": "integer"}, "why": {"type": "string"}},
+             "required": ["choice", "why"]},
+            timeout=timeout, model=model,
+        )
+        if not answer:
             return None
-        return text
+        choice = answer.get("choice")
+        if allow_abstain and choice == -1:
+            log.info("Model chose to abstain: %s", answer.get("why", ""))
+            return "abstain"
+        if choice in options:
+            log.info("Model chose %s: %s", seat_label(choice), answer.get("why", ""))
+            return choice
+        return None
 
     def _time_left(self) -> float:
         return float(self.t.seconds_left) if self.t.seconds_left is not None else 120.0
@@ -190,7 +220,7 @@ class WerewolfAgent:
         # 4. Consolidate near the end.
         if left <= CONSOLIDATE_AT and not plan.consolidated:
             plan.consolidated = True
-            target = self._vote_target(llm=False)
+            target = self._consolidation_target()
             if target is not None:
                 return self._public(plan, f"Consolidating: vote {seat_label(target)}.")
         if plan.consolidated:
@@ -234,6 +264,19 @@ class WerewolfAgent:
                 if msg:
                     return self._public(plan, msg)
         return WAIT
+
+    def _consolidation_target(self) -> int | None:
+        """The name in our end-of-discussion "Consolidating: vote PX." message. The model picks it."""
+        options = [s for s in self.t.others_alive()]
+        if not options:
+            return None
+        recs, suggested = self._vote_recommendations()
+        pick = self._choose(
+            "The discussion is about to close. Name the one player the table should all vote for, so the vote "
+            "doesn't split. This becomes your public message \"Consolidating: vote PX.\"",
+            options, recs, timeout=min(8.0, max(0.0, self._time_left() - STOP_TALKING_AT - 2)),
+            model=self.llm.chat_model)
+        return pick if isinstance(pick, int) else suggested
 
     def _public(self, plan: DayPlan, text: str):
         clean = self._clean(text)
@@ -319,7 +362,7 @@ class WerewolfAgent:
 
     def _template(self, kind: str, others_spoke: int, plan: DayPlan | None) -> str | None:
         """Rules-only messages, used when the model is unavailable or too slow."""
-        target = self._vote_target(llm=False)
+        target = self._rule_vote()
         if kind == "opener":
             if others_spoke == 0 and self.t.day == 1:
                 return "No info yet. What's everyone's lean? I'll name mine once a few of you have spoken."
@@ -337,43 +380,56 @@ class WerewolfAgent:
 
     # ================================================================ wolves
     def _wolf_plan(self, plan: DayPlan) -> None:
-        """Tonight's kill and today's bloc vote. Back a partner's earlier proposal if there is one."""
+        """Tonight's kill, a backup, and today's bloc vote. The model decides; a partner's earlier
+        proposal is presented as the strong default (all wolves must name the same seat)."""
         t = self.t
         targets = [s for s in t.others_alive() if s not in t.allies]
         if not targets:
             return
+        ranked = self._wolf_threats(targets)
+        partner_kill = None
         for partner in t.living_allies():
             proposed = t.proposed_kill(partner)
             if proposed in targets:
-                plan.kill_target = proposed
+                partner_kill = (partner, proposed)
                 break
+        recs = []
+        if partner_kill:
+            recs.append(f"Kill {seat_label(partner_kill[1])}: your partner {seat_label(partner_kill[0])} already proposed it. "
+                        "Back the first proposal unless it's clearly bad: if wolves name different seats, the lowest "
+                        "seat named dies instead.")
+        recs.append(f"Code's kill ranking (claimed seer first, then players whose suspicions land on wolves): "
+                    f"{', '.join(map(seat_label, ranked[:3]))}.")
+        front = self._wolf_vote_target(targets)
+        if front is not None:
+            recs.append(f"Vote target {seat_label(front)}: the non-wolf with the most announced votes or, failing that, "
+                        "the top of the kill ranking. A target villagers already suspect is best.")
+        answer = self.llm.ask(
+            self._system(),
+            self._context(
+                "RECOMMENDATIONS (strong advice; the decision is yours):\n" + "\n".join(f"- {r}" for r in recs)
+                + "\n\nTASK: You are a wolf. Choose tonight's kill (Night 2+ kill priority), a backup kill in case "
+                "today's vote removes the first, and today's vote target for all wolves. "
+                f"Valid targets: {', '.join(map(seat_label, targets))}. Answer with seat numbers."),
+            {"type": "object", "properties": {
+                "kill": {"type": "integer"}, "backup": {"type": "integer"}, "vote": {"type": "integer"},
+                "why": {"type": "string"}}, "required": ["kill", "backup", "vote", "why"]},
+            timeout=min(CHAT_LLM_SECONDS, max(0.0, self._time_left() - CONSOLIDATE_AT - 3)),
+        )
+        if answer:
+            if answer.get("kill") in targets:
+                plan.kill_target = answer["kill"]
+            if answer.get("backup") in targets and answer.get("backup") != plan.kill_target:
+                plan.kill_backup = answer["backup"]
+            if answer.get("vote") in targets:
+                plan.vote_target = answer["vote"]
+        # Fallbacks only when the model gave no usable answer.
         if plan.kill_target is None:
-            answer = self.llm.ask(
-                self._system(),
-                self._context(
-                    "TASK: You are a wolf. Choose tonight's kill (following the Night 2+ kill priority), a backup kill "
-                    "in case today's vote removes the first, and today's vote target for all wolves (a non-wolf the "
-                    f"table already suspects is best). Valid targets: {', '.join(map(seat_label, targets))}. "
-                    "Answer with seat numbers."),
-                {"type": "object", "properties": {
-                    "kill": {"type": "integer"}, "backup": {"type": "integer"}, "vote": {"type": "integer"},
-                    "why": {"type": "string"}}, "required": ["kill", "backup", "vote"]},
-                timeout=min(CHAT_LLM_SECONDS, max(0.0, self._time_left() - CONSOLIDATE_AT - 3)),
-            )
-            if answer:
-                if answer.get("kill") in targets:
-                    plan.kill_target = answer["kill"]
-                if answer.get("backup") in targets and answer.get("backup") != plan.kill_target:
-                    plan.kill_backup = answer["backup"]
-                if answer.get("vote") in targets:
-                    plan.vote_target = answer["vote"]
-        ranked = self._wolf_threats(targets)
-        if plan.kill_target is None and ranked:
-            plan.kill_target = ranked[0]
+            plan.kill_target = partner_kill[1] if partner_kill else (ranked[0] if ranked else None)
         if plan.kill_backup is None:
             plan.kill_backup = next((s for s in ranked if s != plan.kill_target), None)
         if plan.vote_target is None:
-            plan.vote_target = self._wolf_vote_target(targets)
+            plan.vote_target = front
 
     def _wolf_threats(self, targets: list[int]) -> list[int]:
         """Rule-based kill ranking: claimed seer, then players whose suspicions land on wolves.
@@ -409,15 +465,82 @@ class WerewolfAgent:
         return self._wolf_threats(targets)[0] if targets else None
 
     # ================================================================ voting
-    def _vote_target(self, llm: bool) -> int | None:
-        """The vote ladder (SITUATIONS.md, Villager → choosing your vote), or the wolf vote."""
+    def _vote_recommendations(self) -> tuple[list[str], int | None]:
+        """The vote advice for our role, each with its reason, plus the code's suggested seat
+        (also the fallback if the model gives no answer)."""
+        t = self.t
+        others = t.others_alive()
+        recs: list[str] = []
+        if t.role == "wolf":
+            return self._wolf_vote_recommendations(others)
+        known = [s for s, r in t.seer_results.items() if r == "wolf" and s in t.alive] + [
+            s for s in self.known_wolves if s in t.alive]
+        for s in known:
+            why = ("your own night check found they are a wolf" if t.seer_results.get(s) == "wolf"
+                   else "they claimed seer to you or the table, and you are the seer")
+            recs.append(f"STRONGLY RECOMMENDED: vote {seat_label(s)}. Reason: {why}. It is the surest correct "
+                        "elimination available.")
+        cleared = [s for s, r in t.seer_results.items() if r == "villager" and s in t.alive]
+        if cleared:
+            recs.append(f"Avoid {', '.join(map(seat_label, cleared))}: your checks show they are villagers.")
+        suggested = self._rule_vote()
+        tally = t.tally()
+        if not known and suggested is not None:
+            n = tally.get(suggested, 0)
+            reason = (f"the frontrunner with {n} announced votes; joining keeps the village vote from splitting"
+                      if n >= 3 else "your highest wolf probability from the vote record")
+            recs.append(f"Suggested: vote {seat_label(suggested)}. Reason: {reason}.")
+        recs.append("Abstaining is not recommended: it does not prevent an elimination, it lets the wolves' votes decide it.")
+        return recs, suggested
+
+    def _wolf_vote_recommendations(self, others: list[int]) -> tuple[list[str], int | None]:
+        t = self.t
+        targets = [s for s in others if s not in t.allies]
+        tally = t.tally()
+        recs: list[str] = []
+        suggested: int | None = None
+        best_other = max((n for s, n in tally.items() if s in targets), default=0)
+        for ally in t.living_allies():
+            n = tally.get(ally, 0)
+            if n > best_other + len(t.living_allies()) + 1:
+                suggested = ally
+                recs.append(f"RECOMMENDED: vote your partner {seat_label(ally)}. Reason: they look doomed ({n} announced "
+                            f"votes, more than the wolves could put on anyone else). Voting with the table keeps your "
+                            "record clean; a vote on a villager the day your partner dies is evidence against you.")
+        partner_vote = None
+        for partner in t.living_allies():
+            for m in reversed(t.private_to_me(t.day)):
+                if m.sender == partner:
+                    seats = [int(x) for x in re.findall(r"\bvote\b[^.]*?\bP(?:layer)?\s*(\d+)", m.content, re.I)]
+                    seats = [x for x in seats if x in targets]
+                    if seats:
+                        partner_vote = (partner, seats[-1])
+                        break
+            if partner_vote:
+                break
+        plan = self.days.get(t.day)
+        bloc = partner_vote[1] if partner_vote else (plan.vote_target if plan and plan.vote_target in targets else None)
+        if bloc is not None:
+            who = f"your partner {seat_label(partner_vote[0])} proposed it" if partner_vote else "it is today's agreed plan"
+            recs.append(f"Bloc vote {seat_label(bloc)}: {who}. Three wolf votes on one name often decide a split vote.")
+        front = self._wolf_vote_target(targets)
+        if front is not None and front != bloc:
+            recs.append(f"Alternative: {seat_label(front)}, the non-wolf with the most announced votes.")
+        recs.append("Don't vote for a partner unless they're doomed. If the bloc target is clearly winning, one "
+                    "wolf may vote for another plausible villager so the wolves don't look like a bloc.")
+        if suggested is None:
+            suggested = bloc if bloc is not None else front
+        return recs, suggested
+
+    def _rule_vote(self) -> int | None:
+        """Rules-only vote (the village ladder, or the wolf bloc vote). Used as the suggestion shown to the
+        model and as the fallback when the model gives no answer."""
         t = self.t
         others = t.others_alive()
         if not others:
             return None
         if t.role == "wolf":
-            return self._wolf_vote(others)
-
+            return self._wolf_vote_recommendations(others)[1]
         known = [s for s, r in t.seer_results.items() if r == "wolf" and s in t.alive] + [
             s for s in self.known_wolves if s in t.alive]
         if known:
@@ -425,10 +548,6 @@ class WerewolfAgent:
         excluded = {s for s, r in t.seer_results.items() if r == "villager"}
         candidates = [s for s in others if s not in excluded] or others
         probs = t.wolf_probabilities()
-        if llm:
-            pick = self._llm_vote(candidates)
-            if pick is not None:
-                return pick
         tally = {s: n for s, n in t.tally().items() if s in candidates}
         if tally:
             ranked_by_prob = sorted(candidates, key=lambda s: probs.get(s, 0.0))
@@ -438,65 +557,43 @@ class WerewolfAgent:
                 return front
         return max(candidates, key=lambda s: (probs.get(s, 0.0), tally.get(s, 0), -s))
 
-    def _wolf_vote(self, others: list[int]) -> int | None:
-        t = self.t
-        targets = [s for s in others if s not in t.allies]
-        tally = t.tally()
-        # Vote out a doomed partner (SITUATIONS.md, Wolf → Day 2+).
-        best_other = max((n for s, n in tally.items() if s in targets), default=0)
-        for ally in t.living_allies():
-            if tally.get(ally, 0) > best_other + len(t.living_allies()) + 1:
-                return ally
-        plan = self.days.get(t.day)
-        for partner in t.living_allies():  # a partner's private 'vote PX' wins ties of opinion
-            for m in reversed(t.private_to_me(t.day)):
-                if m.sender == partner:
-                    seats = [int(x) for x in re.findall(r"\bvote\b[^.]*?\bP(?:layer)?\s*(\d+)", m.content, re.I)]
-                    seats = [x for x in seats if x in targets]
-                    if seats:
-                        return seats[-1]
-        if plan and plan.vote_target in targets:
-            return plan.vote_target
-        return self._wolf_vote_target(targets)
-
-    def _llm_vote(self, candidates: list[int]) -> int | None:
-        answer = self.llm.ask(
-            self._system(),
-            self._context(
-                "TASK: It is time to vote. Apply the playbook's vote ladder (known wolf → never a cleared player → "
-                "a plausible frontrunner → your top suspect). Consider seer claims and counterclaims carefully. "
-                f"Allowed targets: {', '.join(map(seat_label, candidates))}. Never abstain. Answer with a seat number."),
-            {"type": "object", "properties": {"vote": {"type": "integer"}, "why": {"type": "string"}},
-             "required": ["vote"]},
-            timeout=DECISION_LLM_SECONDS,
-        )
-        if answer and answer.get("vote") in candidates:
-            return answer["vote"]
-        return None
+    def _decide_vote(self, legal: dict[int, LegalAction]):
+        recs, suggested = self._vote_recommendations()
+        pick = self._choose(
+            "It is time to vote. Weigh the recommendations, the playbook and the chat (including seer claims and "
+            "counterclaims), then choose.",
+            list(legal), recs, allow_abstain=True)
+        if pick is None:
+            return suggested
+        return pick
 
     # ================================================================ actions
     def choose_action(self, state: GameState, context: DecisionContext):
         self._update(state)
         legal = self._legal_seats(state)
+        abstain = next((a for a in state.legal_actions if (a.label or "").lower() == "abstain"), None)
         phase = (self.t.engine_phase or "").lower()
         labels = " ".join(a.label or "" for a in state.legal_actions).lower()
         if not legal:
             return state.legal_actions[0]
-        pick: int | None = None
+        pick = None
         try:
             if phase == "night_wolf" or "kill" in labels:
                 pick = self._night_kill(legal)
             elif phase == "night_seer" or "investigate" in labels:
                 pick = self._night_check(legal)
             else:
-                pick = self._vote_target(llm=True)
+                pick = self._decide_vote(legal)
         except Exception:  # never let a bug cost us the turn
             log.exception("Decision failed; playing a fallback.")
+        if pick == "abstain" and abstain is not None:
+            return abstain
         if pick not in legal:
             pick = self._fallback(legal)
         return legal[pick]
 
     def _fallback(self, legal: dict[int, LegalAction]) -> int:
+        """Only used when the model gave no usable answer and there was no rule-based suggestion."""
         t = self.t
         if t.role == "wolf":
             ok = [s for s in legal if s not in t.allies] or list(legal)
@@ -504,10 +601,10 @@ class WerewolfAgent:
         probs = t.wolf_probabilities()
         return max(legal, key=lambda s: (probs.get(s, 0.0), -s))
 
-    def _night_kill(self, legal: dict[int, LegalAction]) -> int | None:
+    def _agreed_kill(self, legal: dict[int, LegalAction]) -> int | None:
+        """The seat all wolves agreed on: the earliest proposal (a partner's or ours), else our backup."""
         t = self.t
         plan = self.days.get(t.day) or DayPlan()
-        # A partner's proposal that came before ours wins, so all wolves name the same seat.
         proposals = []
         for partner in t.living_allies():
             for m in t.private_to_me(t.day):
@@ -518,33 +615,49 @@ class WerewolfAgent:
                         break
         if proposals:
             proposals.sort()
-            if plan.plan_seq is None or proposals[0][0] < plan.plan_seq:
-                if proposals[0][1] in legal:
-                    return proposals[0][1]
+            if (plan.plan_seq is None or proposals[0][0] < plan.plan_seq) and proposals[0][1] in legal:
+                return proposals[0][1]
         for s in (plan.kill_target, plan.kill_backup):
             if s in legal:
                 return s
-        ranked = self._wolf_threats([s for s in legal if s not in t.allies])
-        return ranked[0] if ranked else None
+        return None
+
+    def _night_kill(self, legal: dict[int, LegalAction]) -> int | None:
+        t = self.t
+        options = [s for s in legal if s not in t.allies]
+        ranked = self._wolf_threats(options)
+        agreed = self._agreed_kill(legal)
+        recs = []
+        if agreed is not None:
+            recs.append(f"STRONGLY RECOMMENDED: kill {seat_label(agreed)}, the target agreed with your partners today. "
+                        "Reason: if wolves name different seats, the lowest seat named dies, so keep the agreement "
+                        "unless something important changed after it (e.g. a seer claim).")
+        recs.append(f"Code's kill ranking (claimed seer first, then players whose suspicions land on wolves): "
+                    f"{', '.join(map(seat_label, ranked[:3]))}.")
+        pick = self._choose("Night. Choose tonight's kill.", options, recs)
+        if isinstance(pick, int):
+            return pick
+        return agreed if agreed is not None else (ranked[0] if ranked else None)
 
     def _night_check(self, legal: dict[int, LegalAction]) -> int | None:
         t = self.t
         unchecked = [s for s in legal if s not in t.seer_results and s not in self.known_wolves]
-        if not unchecked:
-            return None
-        if t.day <= 1 and not t.messages:
-            return self.rng.choice(unchecked)
-        answer = self.llm.ask(
-            self._system(),
-            self._context(
-                "TASK: Night. Choose who to investigate, following the Seer's Night 2+ rules (e.g. the player who led a "
-                "push against a villager you know is innocent; otherwise the most suspicious unchecked player not "
-                f"about to be eliminated anyway). Unchecked choices: {', '.join(map(seat_label, unchecked))}."),
-            {"type": "object", "properties": {"check": {"type": "integer"}, "why": {"type": "string"}},
-             "required": ["check"]},
-            timeout=DECISION_LLM_SECONDS,
-        )
-        if answer and answer.get("check") in unchecked:
-            return answer["check"]
+        options = unchecked or list(legal)
         probs = t.wolf_probabilities()
-        return max(unchecked, key=lambda s: (probs.get(s, 0.0), -s))
+        recs = []
+        if t.day <= 1 and not t.messages:
+            suggested = self.rng.choice(options)
+            recs.append(f"Suggested: {seat_label(suggested)}, picked at random. Reason: nobody has spoken yet, so every "
+                        "player is equally likely to be a wolf (3 in 11). A seat likely to lead discussion is "
+                        "slightly more useful to check, but there is no information to tell.")
+        else:
+            suggested = max(options, key=lambda s: (probs.get(s, 0.0), -s))
+            recs.append(f"Suggested: {seat_label(suggested)}, the highest wolf probability among unchecked players "
+                        "from the vote record.")
+            recs.append("Playbook: prefer the player who led a push against a villager you know is innocent. Don't "
+                        "check players already checked, or players the table is about to vote out anyway.")
+        if self.known_wolves:
+            recs.append(f"Don't check {', '.join(map(seat_label, self.known_wolves))}: you already know they are lying about being seer.")
+        pick = self._choose("Night. Choose who to investigate.", options, recs)
+        return pick if isinstance(pick, int) else suggested
+

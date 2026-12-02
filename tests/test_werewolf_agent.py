@@ -263,11 +263,12 @@ def test_villager_acknowledges_seer_message_once():
     assert len(acks) == 1 and acks[0].content == "Got it, holding."
 
 
-def test_wolf_message_that_leaks_role_is_blocked():
-    a = WerewolfAgent(llm=CannedLLM({"message": "My fellow wolf and I think P3 is suspicious.", "names_suspect": True}))
+def test_wolf_speaking_guideline_is_in_the_prompt_not_a_code_filter():
+    assert "speak exactly as a villager would" in system_prompt("wolf")
+    a = WerewolfAgent(llm=CannedLLM({"message": "P3 has been dodging every question.", "names_suspect": True}))
     raw = raw_state(role="WOLF", extra_obs="Your fellow wolves: Player4", seconds_left=100)
     out = a.choose_message(make_state(raw, phase="messaging"), ctx())
-    assert not (isinstance(out, SendMessage) and not out.recipients and "fellow wolf" in out.content)
+    assert isinstance(out, SendMessage) and out.content == "P3 has been dodging every question."
 
 
 def test_messages_are_capped_at_50_words():
@@ -293,3 +294,69 @@ def test_seer_votes_out_a_public_fake_seer_but_not_a_vote_checker():
     assert a.known_wolves == {8}
     choice = a.choose_action(make_state(raw, vote_actions(0, range(N))), ctx())
     assert choice.label == "Vote to eliminate Player8"
+
+
+def test_model_decides_vote_even_against_the_recommendation():
+    llm = CannedLLM({"choice": 2, "why": "P2's defense of P9 was too convenient."})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(role="SEER", extra_obs="Your investigations: Player9 is wolf")
+    choice = a.choose_action(make_state(raw, vote_actions(0, range(N))), ctx())
+    assert choice.label == "Vote to eliminate Player2"
+    prompt = llm.calls[-1][1]
+    assert "STRONGLY RECOMMENDED: vote P9" in prompt and "RECOMMENDATIONS" in prompt
+
+
+def test_model_may_abstain_but_is_advised_against_it():
+    llm = CannedLLM({"choice": -1, "why": "testing"})
+    a = WerewolfAgent(llm=llm)
+    choice = a.choose_action(make_state(raw_state(), vote_actions(0, range(N))), ctx())
+    assert choice.label == "Abstain"
+    assert "Abstaining is not recommended" in llm.calls[-1][1]
+
+
+def test_wolf_vote_is_the_models_choice_with_bloc_advice():
+    llm = CannedLLM({"choice": 7, "why": "P7 is the table's suspect."})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(role="WOLF", extra_obs="Your fellow wolves: Player4")
+    msgs = [msg(3, 4, "Plan: kill P8 tonight (backup P2). Vote P5 today.", recipients=[0])]
+    a.choose_message(make_state(raw, messages=msgs, phase="messaging"), ctx())
+    choice = a.choose_action(make_state(raw, vote_actions(0, range(N))), ctx())
+    assert choice.label == "Vote to eliminate Player7"
+    assert "Bloc vote P5" in llm.calls[-1][1]
+
+
+def test_night_kill_is_the_models_choice_with_the_agreed_kill_as_default():
+    llm = CannedLLM({"choice": 6, "why": "P6 claimed seer after the plan."})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(role="WOLF", extra_obs="Your fellow wolves: Player4", phase="night_wolf", day=2)
+    msgs = [msg(5, 4, "Plan: kill P8 tonight (backup P2).", recipients=[0])]
+    actions = [(s, f"Kill Player{s}") for s in range(N) if s not in (0, 4)]
+    choice = a.choose_action(make_state(raw, actions, msgs), ctx())
+    assert choice.label == "Kill Player6"
+    assert "STRONGLY RECOMMENDED: kill P8" in llm.calls[-1][1]
+
+
+def test_first_seer_check_is_the_models_choice():
+    llm = CannedLLM({"choice": 5, "why": "seat 5"})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(role="SEER", phase="night_seer", extra_obs="You have not investigated anyone yet.")
+    actions = [(s, f"Investigate Player{s}") for s in range(1, N)]
+    assert a.choose_action(make_state(raw, actions), ctx()).label == "Investigate Player5"
+    assert "picked at random" in llm.calls[-1][1]
+
+
+def test_consolidation_target_is_the_models_choice():
+    llm = CannedLLM({"choice": 9, "why": "P9", "message": "x", "names_suspect": False})
+    a = WerewolfAgent(llm=llm)
+    a.days[1] = __import__("agent.werewolf.agent", fromlist=["DayPlan"]).DayPlan(opener_done=True)
+    out = a.choose_message(make_state(raw_state(seconds_left=25), messages=[msg(1, 3, "vote P7")], phase="messaging"), ctx())
+    assert isinstance(out, SendMessage) and out.content == "Consolidating: vote P9."
+
+
+def test_seer_claim_timing_is_a_recommendation_with_reasons():
+    llm = CannedLLM({"message": "Seer. N1: P9 wolf. Vote P9.", "names_suspect": True})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(role="SEER", extra_obs="Your investigations: Player9 is wolf", day=2, seconds_left=100)
+    a.choose_message(make_state(raw, phase="messaging"), ctx())
+    prompt = llm.calls[0][1]
+    assert "RECOMMENDATION: claim seer today" in prompt and "Reason:" in prompt

@@ -6,6 +6,12 @@ Built on the AltruAgent starter (below, unchanged). What we added:
   model follows (edit it to change strategy); `tracker.py` keeps the game facts
   (budget, votes, announced votes, suspicion scores); `agent.py` decides when to
   talk and how to vote; `llm.py` calls Claude.
+- **The model makes every decision**: votes, night kills and checks, the wolves'
+  plan, the consolidation target, and every chat message. The code keeps the facts
+  (budget, votes, scores) and turns the playbook into recommendations, each with
+  its reason, which it passes to the model. It only checks that the chosen move is
+  legal and fits the platform limits (50 words, 5 messages). Rule-based choices
+  are used only if the model gives no usable answer in time.
 - `agent/agent.py`: plays Werewolf with our agent; other games fall back to the
   starter's placeholder.
 - `altruagent/runner.py`: one small change so `choose_message` may return
