@@ -438,3 +438,27 @@ def test_seer_is_told_not_to_recheck_but_the_choice_is_still_its_own():
     choice = a.choose_action(make_state(raw, actions, [msg(1, 2, "hi")]), ctx())
     assert choice.label == "Investigate Player3"
     assert "Do NOT re-check P3 (already checked: villager)" in llm.calls[-1][1]
+
+
+def test_pairs_who_never_target_each_other_are_flagged_and_tied_to_a_revealed_wolf():
+    t = Tracker()
+    alive = [s for s in range(N) if s not in (5, 6, 9)]
+    msgs = [msg(1, 2, "I suspect P3"), msg(2, 7, "P1 is suspicious"), msg(3, 3, "vote P1"), msg(4, 1, "P7 sus")]
+    t.update(raw_state(day=3, alive=alive,
+                       dead=[(1, 5, "villager", "vote"), (2, 6, "villager", "vote"), (3, 9, "wolf", "night_kill")],
+                       votes=[(1, {2: 5, 7: 5, 3: 5, 1: 5}, 5), (2, {2: 6, 7: 6, 3: 6, 1: 7}, 6)]), "", msgs)
+    t.day = 3
+    pairs = t.possible_pairs()
+    assert (2, 7) in pairs          # P2 and P7 never targeted each other over 3 days
+    assert (1, 7) not in pairs      # P1 voted for P7
+    assert "Possible wolf pairs" in t.facts()
+
+
+def test_accusing_a_wolf_before_it_died_lowers_suspicion():
+    t = Tracker()
+    alive = [s for s in range(N) if s != 4]
+    t.update(raw_state(day=3, alive=alive, dead=[(2, 4, "wolf", "vote")], votes=[(1, {}, None), (2, {}, 4)]), "",
+             [msg(1, 2, "P4 feels like a wolf to me")])
+    t.messages[1].day = 1
+    s = t.suspicion()
+    assert s[2] < 0

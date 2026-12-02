@@ -24,10 +24,14 @@ W_VOTED_ELIMINATED_WOLF = -0.5
 W_ABSTAINED = 0.3
 W_ATTACKED_BY_REVEALED_WOLF = -0.7
 W_SUSPECTED_BY_NIGHT_VICTIM = 0.3
+W_EARLY_ACCUSER_OF_WOLF = -1.0      # accused a wolf on a day before that wolf died
+W_NEVER_TARGETED_REVEALED_WOLF = 0.3  # a revealed wolf and this player never targeted each other
+PAIR_MIN_DAYS = 3                    # days together before "never targeted each other" counts
 
 _SEAT = r"(?:player\s*|p)(\d{1,2})\b"
 _VOTE_RE = re.compile(r"\b(?:vot(?:e|ing)|consolidat\w*)\b[^.!?\n]{0,25}?\b" + _SEAT, re.I)
 _SEAT_RE = re.compile(r"\b" + _SEAT, re.I)
+_ACCUSE_RE = re.compile(r"\b(wolf|wolves|sus\w*|suspicious|vote|voting|lying|liar|scum|eliminate)\b", re.I)
 _KILL_RE = re.compile(r"\bkill\w*\b[^.!?\n]{0,20}?\b" + _SEAT, re.I)
 
 
@@ -240,6 +244,49 @@ class Tracker:
                 return m.sender
         return None
 
+    # ---------------------------------------------------------- who targets whom
+    def alive_on(self, seat: int, day: int) -> bool:
+        """Was `seat` alive for day `day`'s discussion and vote?"""
+        for d in self.deaths:
+            if d.seat == seat:
+                return day < d.day or (day == d.day and d.cause == "vote")
+        return True
+
+    def accusations(self) -> list[tuple[int, int, int]]:
+        """(day, accuser, accused) for every public message naming a player with suspicion words."""
+        out = []
+        for m in sorted(self.messages.values(), key=lambda m: m.seq):
+            if m.private or not _ACCUSE_RE.search(m.content):
+                continue
+            for target in set(find_seats(m.content)):
+                if target != m.sender:
+                    out.append((m.day, m.sender, target))
+        return out
+
+    def targeted(self) -> dict[int, set[int]]:
+        """Who has targeted whom: a vote on any day, or a public accusation."""
+        out: dict[int, set[int]] = {}
+        for dv in self.votes:
+            for voter, target in dv.votes.items():
+                if target is not None:
+                    out.setdefault(voter, set()).add(target)
+        for _day, accuser, accused in self.accusations():
+            out.setdefault(accuser, set()).add(accused)
+        return out
+
+    def days_together(self, a: int, b: int) -> int:
+        return sum(1 for d in range(1, self.day + 1) if self.alive_on(a, d) and self.alive_on(b, d))
+
+    def possible_pairs(self) -> list[tuple[int, int]]:
+        """Active living players who have never targeted each other over PAIR_MIN_DAYS+ days together."""
+        tg = self.targeted()
+        active = {s for s in self.others_alive() if tg.get(s)}
+        pairs = []
+        for a, b in itertools.combinations(sorted(active), 2):
+            if b not in tg.get(a, set()) and a not in tg.get(b, set()) and self.days_together(a, b) >= PAIR_MIN_DAYS:
+                pairs.append((a, b))
+        return pairs
+
     # -------------------------------------------------------------- suspicion
     def suspicion(self) -> dict[int, float]:
         """Rule-based suspicion score for every living player but us (higher = wolfier)."""
@@ -260,8 +307,6 @@ class Tracker:
                     add(voter, W_VOTED_REVEALED_VILLAGER)
                 if elim_role == "wolf":
                     add(voter, W_VOTED_ELIMINATED_WOLF if target == dv.eliminated else W_MISSED_WOLF_ELIMINATION)
-                if roles.get(voter) == "wolf":  # attacked by a (now) revealed wolf
-                    add(target, W_ATTACKED_BY_REVEALED_WOLF)
             if dv.eliminated is not None and roles.get(dv.eliminated) in ("villager", "seer"):
                 p = self.first_namer(dv.day, dv.eliminated)
                 if p is not None:
@@ -273,6 +318,23 @@ class Tracker:
                     t = dv.votes.get(d.seat)
                     if t is not None:
                         add(t, W_SUSPECTED_BY_NIGHT_VICTIM)
+
+        # Attacked (voted or accused) by a now-revealed wolf: wolves rarely target partners.
+        for wolf in [seat for seat, r in roles.items() if r == "wolf"]:
+            for target in self.targeted().get(wolf, set()):
+                add(target, W_ATTACKED_BY_REVEALED_WOLF)
+
+        # Accused a wolf before that wolf died; never-targeted partners of revealed wolves.
+        death_day = {d.seat: d.day for d in self.deaths if d.role == "wolf"}
+        early = {(acc, wolf) for day, acc, wolf in self.accusations() if wolf in death_day and day < death_day[wolf]}
+        for acc, _wolf in early:
+            add(acc, W_EARLY_ACCUSER_OF_WOLF)
+        tg = self.targeted()
+        for wolf in death_day:
+            for s in list(score):
+                if (s not in tg.get(wolf, set()) and wolf not in tg.get(s, set())
+                        and self.days_together(s, wolf) >= PAIR_MIN_DAYS):
+                    add(s, W_NEVER_TARGETED_REVEALED_WOLF)
 
         # Our own private knowledge.
         for seat, result in self.seer_results.items():
@@ -346,6 +408,11 @@ class Tracker:
             top = sorted(sus.items(), key=lambda kv: -kv[1])
             lines.append("Code suspicion scores (higher = wolfier): " + ", ".join(
                 f"{seat_label(s)} {v:+.1f}" for s, v in top))
+        if self.role != "wolf":
+            pairs = self.possible_pairs()
+            if pairs:
+                lines.append(f"Possible wolf pairs (active players who never targeted each other over {PAIR_MIN_DAYS}+ days): "
+                             + ", ".join(f"{seat_label(a)}–{seat_label(b)}" for a, b in pairs[:6]) + ".")
         if self.seconds_left is not None:
             lines.append(f"Seconds left in today's discussion: {int(self.seconds_left)}.")
         return "\n".join(lines)

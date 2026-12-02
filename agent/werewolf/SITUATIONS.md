@@ -73,18 +73,22 @@ Being dead doesn't change your payoff. Never resign: it scores as a loss.
 
 You're given a suspicion score for every living player, computed by code from the public record and updated whenever roles are revealed. A higher score means more likely to be a wolf. The weights are rough log-likelihood guesses, to be tuned in Testing games. Use the scores as your starting point, then judge what was said in the chat. The scores can't read the chat; you can.
 
-| Evidence (scored when the relevant role is revealed) | Score change |
-|---|---|
-| Voted for a player revealed as a villager | +0.3 |
-| **Proposed** (first named) a player revealed as a villager | +0.5 |
-| On a day a wolf was eliminated, voted for someone else | +0.5 |
-| Abstained | +0.3 |
-| Defended a player later revealed as a wolf | +1.0 |
-| Was attacked (pushed or voted) by a player later revealed as a wolf | −0.7 |
-| Voted for an eliminated wolf | −0.5 (smaller than you'd expect: wolves vote out doomed partners for credibility) |
-| Pushed a revealed wolf *before* the table turned on them | −1.0 |
-| Was suspected by a night-kill victim (wolves kill accurate villagers) | +0.3 |
-| A role slip (Day 1 tells) | +3.0 |
+The **Code** rows are computed for you and included in the scores you're given. The **You** rows need an understanding of what was said, so judge them yourself from the chat and adjust the scores in your head.
+
+| Evidence (scored when the relevant role is revealed) | Score change | Scored by |
+|---|---|---|
+| Voted for a player revealed as a villager | +0.3 | Code |
+| **Proposed** (first named) a player revealed as a villager | +0.5 | Code |
+| On a day a wolf was eliminated, voted for someone else | +0.5 | Code |
+| Abstained | +0.3 | Code |
+| Was attacked (voted for or publicly accused) by a player later revealed as a wolf | −0.7 | Code |
+| Voted for an eliminated wolf | −0.5 (smaller than you'd expect: wolves vote out doomed partners for credibility) | Code |
+| Accused a wolf on a day before that wolf died | −1.0 | Code |
+| Was suspected by a night-kill victim (wolves kill accurate villagers) | +0.3 | Code |
+| Never targeted a revealed wolf (and vice versa) over 3+ days together | +0.3 | Code |
+| Defended a player later revealed as a wolf | +1.0 | You |
+| A role slip (Day 1 tells) | +3.0 | You |
+| Each clear from an exposed fake seer revealed as a villager, for the fake's remaining clears (below) | +0.3 | You |
 
 - **A clear from a seer claimant later exposed as fake starts out worthless.** Score it 0, and don't hold being cleared against the player. Exposed wolves clear real villagers on purpose, to taint them.
   - **But each of the fake's clears revealed as a villager makes the remaining ones more suspicious** (+0.3 each time). The fake may have slipped a partner into the list, and as the true clears prove out, the leftover clears are where the partner would be.
@@ -92,7 +96,7 @@ You're given a suspicion score for every living player, computed by code from th
   - Don't reason "V was honest, so the fake's other clears are honest too." That's wrong.
 - **Why proposing weighs more than voting:** voters often just follow the table. But wolves mostly *support* targets that villagers raised rather than starting their own, so don't treat proposers as far guiltier.
 - **A revealed wolf's targets are almost certainly villagers.** Wolves don't attack their partners, except when the partner is doomed. That's why being attacked by a revealed wolf lowers your score.
-- **Pairs:** you're also told who has pushed or voted for whom. Two active players who never target each other over 3+ days are a possible wolf pair. When one is revealed as a wolf, raise the other's score.
+- **Pairs (computed):** the facts list "possible wolf pairs": active players who have never voted for or publicly accused each other over 3+ days together. Wolves rarely target their partners. When one of a pair is revealed as a wolf, the other's score already rises (+0.3, in the table). A pair is only a hint: two quiet villagers can also go 3 days without clashing.
 
 ### Every day: choosing your vote [DRAFT]
 
