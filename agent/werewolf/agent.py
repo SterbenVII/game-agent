@@ -1,22 +1,17 @@
 """Our Werewolf agent.
 
-Division of labour:
-- Code (tracker.py) keeps the facts: roles, deaths, votes, the budget,
-  announced votes, suspicion scores. Code also decides WHEN to speak, and
-  has a rule-based answer for every decision, so the agent plays a full
-  legal game even with no API key and never times out waiting on a model.
-- Claude (llm.py) writes the chat and makes the judgment calls, reading the
-  playbook (SITUATIONS.md) for its role.
-
-The discussion schedule for each day (SITUATIONS.md, Section 0 and roles):
-  1. Opener: our lean plus an invitation (only the invitation if nobody has
-     spoken yet; then a follow-up read once a few players have).
-  2. Private duties (at most 2 per day): wolves agree tonight's kill and
-     today's vote with their partners; the seer backs its results up with
-     up to two cleared villagers; a villager confirms receipt of a seer's
-     private message.
-  3. Responses: when we're accused, or someone claims seer.
-  4. With ~30 s left: "Consolidating: vote PX." Then we end our turn.
+The model makes every decision: when to speak and what to say (public or
+private), how to vote, whom to kill or investigate. The code:
+- keeps the facts (tracker.py): roles, deaths, votes, the budget, announced
+  votes, suspicion scores;
+- turns the playbook (SITUATIONS.md) into recommendations, each with its
+  reason, and passes them to the model with every decision;
+- enforces only legality and the platform's limits (legal moves, 5 messages
+  a day, one valid recipient, 50 words);
+- consults the model whenever something new happens in the discussion (the
+  day opens, a message arrives, the clock passes 90/60/30/15 s left);
+- falls back to rule-based choices only when the model gives no usable
+  answer in time, so we never time out.
 """
 
 from __future__ import annotations
@@ -40,6 +35,7 @@ PRIVATE_PER_DAY = 2
 WORD_LIMIT = 48  # the server's cap is 50; keep a margin
 CONSOLIDATE_AT = 30  # seconds left in the discussion window
 STOP_TALKING_AT = 6
+TIME_MARKS = (90, 60, 30, 15)  # seconds left at which the model is asked again even without new messages
 CHAT_LLM_SECONDS = 12.0
 DECISION_LLM_SECONDS = 25.0
 
@@ -66,6 +62,10 @@ class DayPlan:
     kill_target: int | None = None   # wolves: tonight's kill
     kill_backup: int | None = None
     plan_seq: int | None = None      # seq of our own kill proposal
+    named_lean: bool = False         # we've named a player in public today
+    consulted: bool = False          # the model has been asked at least once today
+    consulted_seq: int = -1          # newest message seq the model had seen when last asked
+    marks_seen: set = field(default_factory=set)  # time marks (seconds left) already acted on
 
     @property
     def total(self) -> int:
@@ -97,11 +97,17 @@ class WerewolfAgent:
                 if not m.private and m.sender != self.t.me and _EXPLICIT_SEER_CLAIM.search(m.content):
                     self.known_wolves.add(m.sender)
         plan = self.days.setdefault(self.t.day, DayPlan())
-        if plan.plan_seq is None:  # when our own kill proposal went out (earliest proposal wins)
+        if self.t.role == "wolf":  # read our own plan back from what we sent our partners
             for m in self.t.today_messages():
-                if m.sender == self.t.me and m.private and m.content.startswith("Plan: kill"):
-                    plan.plan_seq = m.seq
-                    break
+                if m.sender == self.t.me and m.private:
+                    kill = re.findall(r"\bkill\b[^.]*?\bP(?:layer)?\s*(\d+)", m.content, re.I)
+                    if kill and plan.plan_seq is None:
+                        plan.plan_seq = m.seq
+                        plan.kill_target = int(kill[0])
+                        backup = re.findall(r"\bbackup\b[^.]*?\bP(?:layer)?\s*(\d+)", m.content, re.I)
+                        vote = re.findall(r"\bvote\b[^.]*?\bP(?:layer)?\s*(\d+)", m.content, re.I)
+                        plan.kill_backup = int(backup[0]) if backup else plan.kill_backup
+                        plan.vote_target = int(vote[0]) if vote else plan.vote_target
         return plan
 
     def _system(self) -> str:
@@ -205,84 +211,186 @@ class WerewolfAgent:
 
     # ============================================================ discussion
     def choose_message(self, state: GameState, context: DecisionContext):
+        """One discussion move, chosen by the model: speak, send a private message, wait, or end.
+
+        The code consults the model whenever something new happens (the day opens, a message arrives,
+        or the clock passes 90/60/30/15 seconds left), with recommendations each carrying its reason.
+        Between those moments nothing has changed, so we wait without asking again. The code enforces
+        only the platform's limits: 5 messages a day, one valid recipient, 50 words."""
         plan = self._update(state)
         if plan.terminated or self.t.eliminated:
             return WAIT
+        if plan.total >= MESSAGES_PER_DAY:  # platform cap: nothing left to send today
+            plan.terminated = True
+            return TERMINATE_MESSAGING
+        today = self.t.today_messages()
+        newest = max((m.seq for m in today), default=-1)
         left = self._time_left()
-        if plan.total >= MESSAGES_PER_DAY or left <= STOP_TALKING_AT:
+        marks = {m for m in TIME_MARKS if left <= m} - plan.marks_seen
+        if not self.llm.available:
+            return self._scheduled_fallback(plan, left)
+        if plan.consulted and newest <= plan.consulted_seq and not marks:
+            return WAIT  # nothing new since the model last decided
+        plan.consulted = True
+        plan.marks_seen |= marks
+        new = [m for m in today if m.seq > plan.consulted_seq and m.sender != self.t.me]
+        plan.consulted_seq = max(plan.consulted_seq, newest)
+
+        recs = self._discussion_recommendations(plan, new, left)
+        answer = self.llm.ask(
+            self._system(),
+            self._context(
+                "RECOMMENDATIONS (worked out by code from the playbook, each with its reason. Strong advice; the "
+                "decision is yours):\n" + "\n".join(f"- {r}" for r in recs)
+                + "\n\nTASK: Decide your discussion move right now. Choose one: \"speak\" (a public message), "
+                "\"private\" (a message to exactly one player, give `recipient`), \"wait\" (say nothing yet), or "
+                "\"end\" (you are done talking today). Messages are at most 45 words; refer to players as P0, P1, ..."),
+            {"type": "object", "properties": {
+                "action": {"type": "string", "enum": ["speak", "private", "wait", "end"]},
+                "recipient": {"type": "integer", "description": "seat number, only for private"},
+                "message": {"type": "string"},
+                "why": {"type": "string"}}, "required": ["action", "why"]},
+            model=self.llm.chat_model,
+            timeout=min(CHAT_LLM_SECONDS, max(0.0, left - 3)),
+            max_tokens=350,
+        )
+        if not answer:
+            return self._scheduled_fallback(plan, left)
+        action = answer.get("action")
+        log.info("Model discussion move: %s (%s)", action, answer.get("why", ""))
+        if action == "end":
             plan.terminated = True
             return TERMINATE_MESSAGING
-
-        new_public = [m for m in self.t.today_messages(public_only=True) if m.seq > plan.seen_seq and m.sender != self.t.me]
-        if self.t.today_messages():
-            plan.seen_seq = max(plan.seen_seq, max(m.seq for m in self.t.today_messages()))
-
-        # 4. Consolidate near the end.
-        if left <= CONSOLIDATE_AT and not plan.consolidated:
-            plan.consolidated = True
-            target = self._consolidation_target()
-            if target is not None:
-                return self._public(plan, f"Consolidating: vote {seat_label(target)}.")
-        if plan.consolidated:
-            plan.terminated = True
-            return TERMINATE_MESSAGING
-
-        public_room = MESSAGES_PER_DAY - plan.private_sent - plan.public_sent - 1  # keep one for consolidating
-
-        # 1. Opener.
-        if not plan.opener_done and public_room > 0:
-            plan.opener_done = True
-            others_spoke = len({m.sender for m in self.t.today_messages(public_only=True) if m.sender != self.t.me})
-            msg = self._write("opener", others_spoke=others_spoke, plan=plan)
-            if msg:
-                return self._public(plan, msg)
-
-        # 2. Private duties.
-        dm = self._private_duty(plan)
-        if dm is not None:
-            return dm
-
-        # 3. Responses.
-        if public_room > 0 and left > CONSOLIDATE_AT + 5:
-            me = self.t.me
-            accused = [m for m in new_public if me in find_seats(m.content) and _SUSPICION_WORDS.search(m.content)]
-            if accused and not plan.answered_accusation:
-                plan.answered_accusation = True
-                msg = self._write("accused", trigger=accused[-1].content)
-                if msg:
-                    return self._public(plan, msg)
-            claims = [m for m in new_public if _SEER_CLAIM.search(m.content) and m.sender not in plan.answered_claims]
-            if claims:
-                plan.answered_claims.update(m.sender for m in claims)
-                msg = self._write("seer_claim", trigger=claims[-1].content)
-                if msg:
-                    return self._public(plan, msg)
-            spoke = {m.sender for m in self.t.today_messages(public_only=True) if m.sender != me}
-            if plan.opener_done and not plan.opener_named and not plan.followup_done and len(spoke) >= 3:
-                plan.followup_done = True
-                msg = self._write("followup")
-                if msg:
-                    return self._public(plan, msg)
+        if action == "speak" and answer.get("message"):
+            return self._public(plan, answer["message"]) or WAIT
+        if action == "private" and answer.get("message"):
+            seat = answer.get("recipient")
+            if seat in self.t.others_alive():
+                return self._private(plan, seat, answer["message"]) or WAIT
         return WAIT
 
-    def _consolidation_target(self) -> int | None:
-        """The name in our end-of-discussion "Consolidating: vote PX." message. The model picks it."""
-        options = [s for s in self.t.others_alive()]
-        if not options:
-            return None
-        recs, suggested = self._vote_recommendations()
-        pick = self._choose(
-            "The discussion is about to close. Name the one player the table should all vote for, so the vote "
-            "doesn't split. This becomes your public message \"Consolidating: vote PX.\"",
-            options, recs, timeout=min(8.0, max(0.0, self._time_left() - STOP_TALKING_AT - 2)),
-            model=self.llm.chat_model)
-        return pick if isinstance(pick, int) else suggested
+    def _discussion_recommendations(self, plan: DayPlan, new: list, left: float) -> list[str]:
+        """The discussion playbook as advice with reasons (SITUATIONS.md, Section 0 and the roles)."""
+        t = self.t
+        me = t.me
+        recs: list[str] = []
+        remaining = MESSAGES_PER_DAY - plan.total
+        recs.append(
+            f"You have {remaining} of 5 messages left today ({plan.public_sent} public and {plan.private_sent} private "
+            "sent). Spend at most 2 a day on private messages and keep one for a consolidation message near the end. "
+            "Reason: public messages are what move the vote.")
+        spoke = {m.sender for m in t.today_messages(public_only=True) if m.sender != me}
+        if plan.public_sent == 0 and left > CONSOLIDATE_AT:
+            if not spoke and t.day == 1:
+                recs.append("Nobody has spoken yet. Recommended: speak now, but only to invite everyone to share their "
+                            "lean; give your own read once a few players have spoken. Reason: you have no behavior to "
+                            "point to yet, and early messages steer a 12-player vote.")
+            else:
+                suggestion = self._rule_vote()
+                hint = f" Code's suggested lean: {seat_label(suggestion)}." if suggestion is not None else ""
+                recs.append("Recommended: open now with a hedged lean on one player, a concrete reason from the record or "
+                            "chat, and an invitation for others' leans. Reason: early names steer a hidden 12-player vote; "
+                            "if villagers don't propose, wolves will." + hint)
+        elif not plan.named_lean and len(spoke) >= 3 and left > CONSOLIDATE_AT:
+            recs.append("Several players have spoken and you haven't named a lean yet. Recommended: give your hedged lean "
+                        "on one player with a concrete reason.")
+        accusers = [m for m in new if me in find_seats(m.content) and _SUSPICION_WORDS.search(m.content)]
+        if accusers:
+            recs.append(f"{seat_label(accusers[-1].sender)} just raised suspicion of you. Recommended: answer calmly with "
+                        "your checkable record and redirect to your best suspect with a reason. Reason: a bare denial "
+                        "gives the table nowhere else to go.")
+        claims = [m for m in new if _SEER_CLAIM.search(m.content)]
+        if claims:
+            recs.append(f"{seat_label(claims[-1].sender)} just made a seer claim. Recommended: respond as your playbook "
+                        "says for your role (seer claims and counterclaims).")
+        recs.extend(self._private_recommendations(plan))
+        if left <= CONSOLIDATE_AT and not plan.consolidated:
+            suggestion = self._rule_vote()
+            hint = f" Code's suggested name: {seat_label(suggestion)}." if suggestion is not None else ""
+            recs.append("The discussion closes in about 30 seconds. Recommended: speak now with exactly "
+                        "\"Consolidating: vote PX.\" naming the one player the table should all vote for. Reason: hidden "
+                        "votes split easily, and a split vote helps the wolves." + hint)
+        elif plan.consolidated or left <= STOP_TALKING_AT:
+            recs.append("Recommended: end your discussion now unless something urgent came up. Reason: the vote starts "
+                        "sooner once everyone has ended.")
+        else:
+            recs.append("If none of the above applies, waiting is usually best. Reason: messages are scarce, and the "
+                        "end-of-discussion consolidation matters most.")
+        return recs
+
+    def _private_recommendations(self, plan: DayPlan) -> list[str]:
+        t = self.t
+        recs: list[str] = []
+        if plan.private_sent >= PRIVATE_PER_DAY:
+            return recs
+        if t.role == "wolf":
+            partners = [a for a in t.living_allies() if a not in plan.dm_done]
+            if partners:
+                targets = [s for s in t.others_alive() if s not in t.allies]
+                ranked = self._wolf_threats(targets)
+                proposal = next(((p, t.proposed_kill(p)) for p in t.living_allies()
+                                 if t.proposed_kill(p) in targets), None)
+                if proposal:
+                    advice = (f"Your partner {seat_label(proposal[0])} already proposed killing {seat_label(proposal[1])}: "
+                              "back it unless it's clearly bad, since different picks kill the lowest seat named.")
+                else:
+                    advice = (f"Code's kill ranking (claimed seer first, then players whose suspicions land on wolves): "
+                              f"{', '.join(map(seat_label, ranked[:3]))}.")
+                vote = self._wolf_vote_target(targets)
+                recs.append(
+                    f"Recommended: privately message your partner(s) {', '.join(map(seat_label, partners))} (one message "
+                    "each) with tonight's kill, a backup, and today's vote target, in this format: \"Plan: kill PX "
+                    "tonight (backup PY). Vote PZ today.\" Reason: there is no chat at night, the earliest proposal "
+                    f"wins, and partners' agents can read this format. {advice}"
+                    + (f" Code's suggested vote target: {seat_label(vote)}." if vote is not None else ""))
+        elif t.role == "seer":
+            results = list(t.seer_results.items())
+            clears = [s for s, r in results if r == "villager" and s in t.alive]
+            due = [s for s in clears[:2] if self.backup_sent.get(s, 0) < len(results) and s not in plan.dm_done]
+            if due:
+                body = ", ".join(f"N{i + 1}: {seat_label(s)} {r}" for i, (s, r) in enumerate(results))
+                recs.append(
+                    f"Recommended: privately send your results to {', '.join(map(seat_label, due))} (players you cleared), "
+                    f"in this exact format: \"Seer here, keep secret unless I die or claim. {body}.\" (mark the "
+                    "recipient with \"(you)\"). Reason: if you die unclaimed, two matching relays from cleared villagers "
+                    "keep your results alive. Never message a player you haven't checked.")
+        else:
+            for sender in self.private_seer_claims:
+                if sender not in self.confirmed_seers and sender in t.alive:
+                    recs.append(f"{seat_label(sender)} privately sent you seer results. Recommended: reply privately "
+                                "\"Got it, holding.\" Reason: it tells the seer its backup worked, at the cost of one message.")
+                    break
+        return recs
+
+    def _scheduled_fallback(self, plan: DayPlan, left: float):
+        """Used only when the model gives no answer: the playbook's default schedule, with fixed wording."""
+        if left <= STOP_TALKING_AT or plan.consolidated:
+            plan.terminated = True
+            return TERMINATE_MESSAGING
+        if left <= CONSOLIDATE_AT:
+            plan.consolidated = True
+            target = self._rule_vote()
+            if target is not None:
+                return self._public(plan, f"Consolidating: vote {seat_label(target)}.") or WAIT
+            return WAIT
+        room = MESSAGES_PER_DAY - plan.total - 1
+        if plan.public_sent == 0 and room > 0:
+            others = len({m.sender for m in self.t.today_messages(public_only=True) if m.sender != self.t.me})
+            text = self._template("opener", others, plan)
+            if text:
+                return self._public(plan, text) or WAIT
+        dm = self._private_duty(plan) if room > 0 else None
+        return dm if dm is not None else WAIT
 
     def _public(self, plan: DayPlan, text: str):
         clean = self._clean(text)
         if clean is None:
-            return WAIT
+            return None
         plan.public_sent += 1
+        if re.search(r"\bconsolidat", clean, re.I):
+            plan.consolidated = True
+        if find_seats(clean):
+            plan.named_lean = True
         return SendMessage(clean)
 
     def _private(self, plan: DayPlan, seat: int, text: str):
@@ -291,146 +399,58 @@ class WerewolfAgent:
             return None
         plan.private_sent += 1
         plan.dm_done.add(seat)
+        if self.t.role == "seer":
+            self.backup_sent[seat] = len(self.t.seer_results)
+        if seat in self.private_seer_claims:
+            self.confirmed_seers.add(seat)
         return SendMessage(clean, recipients=[seat])
 
     def _private_duty(self, plan: DayPlan):
+        """Fallback private messages, in the recommended formats."""
         t = self.t
-        if plan.private_sent >= PRIVATE_PER_DAY or plan.total >= MESSAGES_PER_DAY - 1:
+        if plan.private_sent >= PRIVATE_PER_DAY:
             return None
         if t.role == "wolf":
             partners = [a for a in t.living_allies() if a not in plan.dm_done]
             if not partners:
                 return None
-            if plan.kill_target is None:
-                self._wolf_plan(plan)
-            if plan.kill_target is None:
+            targets = [s for s in t.others_alive() if s not in t.allies]
+            ranked = self._wolf_threats(targets)
+            proposal = next((t.proposed_kill(p) for p in t.living_allies() if t.proposed_kill(p) in targets), None)
+            kill = plan.kill_target or proposal or (ranked[0] if ranked else None)
+            if kill is None:
                 return None
-            backup = f" (backup {seat_label(plan.kill_backup)})" if plan.kill_backup is not None else ""
-            vote = f" Vote {seat_label(plan.vote_target)} today." if plan.vote_target is not None else ""
-            return self._private(plan, partners[0], f"Plan: kill {seat_label(plan.kill_target)} tonight{backup}.{vote}")
+            backup = plan.kill_backup or next((s for s in ranked if s != kill), None)
+            vote = plan.vote_target or self._wolf_vote_target(targets)
+            text = f"Plan: kill {seat_label(kill)} tonight" + (f" (backup {seat_label(backup)})" if backup is not None else "")
+            text += "." + (f" Vote {seat_label(vote)} today." if vote is not None else "")
+            return self._private(plan, partners[0], text)
         if t.role == "seer":
             results = list(t.seer_results.items())
-            if not results:
-                return None
             clears = [s for s, r in results if r == "villager" and s in t.alive]
             for seat in clears[:2]:
                 if self.backup_sent.get(seat, 0) < len(results) and seat not in plan.dm_done:
-                    self.backup_sent[seat] = len(results)
                     body = ", ".join(
                         f"N{i + 1}: {seat_label(s)} {r}{' (you)' if s == seat else ''}" for i, (s, r) in enumerate(results))
                     return self._private(plan, seat, f"Seer here, keep secret unless I die or claim. {body}.")
             return None
-        # Plain villager: acknowledge a seer's private message once.
         for sender in self.private_seer_claims:
             if sender not in self.confirmed_seers and sender in t.alive:
-                self.confirmed_seers.add(sender)
                 return self._private(plan, sender, "Got it, holding.")
         return None
 
-    def _write(self, kind: str, *, others_spoke: int = 0, trigger: str = "", plan: DayPlan | None = None) -> str | None:
-        t = self.t
-        tasks = {
-            "opener": (
-                "Write your FIRST public message today. "
-                + ("Nobody else has spoken yet: give no read; just invite everyone to share their lean."
-                   if others_spoke == 0 and t.day == 1 else
-                   "Give your hedged lean on one player with a concrete reason from the record or chat, then invite others to share theirs.")
-            ),
-            "followup": "Several players have spoken. Give your hedged lean on one player with a concrete reason.",
-            "accused": f"You are being accused. Defend with your checkable record and redirect to your best suspect with a reason. The accusation: <chat>{trigger}</chat>",
-            "seer_claim": f"Someone just made a seer claim. Respond as the playbook says for your role. The message: <chat>{trigger}</chat>",
-        }
-        prompt = self._context(
-            f"TASK: {tasks[kind]}\nAt most 45 words. Refer to players as P0, P1, ... "
-            "Set `names_suspect` true if your message names a suspect."
-        )
-        schema = {
-            "type": "object",
-            "properties": {
-                "message": {"type": "string", "description": "the chat message to send"},
-                "names_suspect": {"type": "boolean"},
-            },
-            "required": ["message", "names_suspect"],
-        }
-        timeout = min(CHAT_LLM_SECONDS, max(0.0, self._time_left() - CONSOLIDATE_AT - 3))
-        answer = self.llm.ask(self._system(), prompt, schema, model=self.llm.chat_model, timeout=timeout, max_tokens=300)
-        if answer and answer.get("message"):
-            if kind == "opener" and plan is not None:
-                plan.opener_named = bool(answer.get("names_suspect"))
-            return answer["message"]
-        return self._template(kind, others_spoke, plan)
-
     def _template(self, kind: str, others_spoke: int, plan: DayPlan | None) -> str | None:
-        """Rules-only messages, used when the model is unavailable or too slow."""
+        """Fixed wording for the fallback schedule."""
         target = self._rule_vote()
         if kind == "opener":
             if others_spoke == 0 and self.t.day == 1:
                 return "No info yet. What's everyone's lean? I'll name mine once a few of you have spoken."
             if target is None:
                 return "What's everyone's lean? Let's agree on one name early so the vote doesn't split."
-            if plan is not None:
-                plan.opener_named = True
             return f"Weak read: {seat_label(target)}, based on the vote record so far. Open to better reads. What's everyone's lean?"
-        if kind == "followup" and target is not None:
-            return f"My lean is {seat_label(target)}. Let's not split the vote: back one name."
-        if kind == "accused":
-            return ("I'm not a wolf. Check my votes against the revealed roles. "
-                    + (f"I'd rather we look at {seat_label(target)}." if target is not None else ""))
         return None
 
     # ================================================================ wolves
-    def _wolf_plan(self, plan: DayPlan) -> None:
-        """Tonight's kill, a backup, and today's bloc vote. The model decides; a partner's earlier
-        proposal is presented as the strong default (all wolves must name the same seat)."""
-        t = self.t
-        targets = [s for s in t.others_alive() if s not in t.allies]
-        if not targets:
-            return
-        ranked = self._wolf_threats(targets)
-        partner_kill = None
-        for partner in t.living_allies():
-            proposed = t.proposed_kill(partner)
-            if proposed in targets:
-                partner_kill = (partner, proposed)
-                break
-        recs = []
-        if partner_kill:
-            recs.append(f"Kill {seat_label(partner_kill[1])}: your partner {seat_label(partner_kill[0])} already proposed it. "
-                        "Back the first proposal unless it's clearly bad: if wolves name different seats, the lowest "
-                        "seat named dies instead.")
-        recs.append(f"Code's kill ranking (claimed seer first, then players whose suspicions land on wolves): "
-                    f"{', '.join(map(seat_label, ranked[:3]))}.")
-        front = self._wolf_vote_target(targets)
-        if front is not None:
-            recs.append(f"Vote target {seat_label(front)}: the non-wolf with the most announced votes or, failing that, "
-                        "the top of the kill ranking. A target villagers already suspect is best.")
-        answer = self.llm.ask(
-            self._system(),
-            self._context(
-                "RECOMMENDATIONS (strong advice; the decision is yours):\n" + "\n".join(f"- {r}" for r in recs)
-                + "\n\nTASK: You are a wolf. Choose tonight's kill (Night 2+ kill priority), a backup kill in case "
-                "today's vote removes the first, and today's vote target for all wolves. "
-                f"Valid targets: {', '.join(map(seat_label, targets))}. Answer with seat numbers."),
-            {"type": "object", "properties": {
-                "kill": {"type": "integer"}, "backup": {"type": "integer"}, "vote": {"type": "integer"},
-                "why": {"type": "string"}}, "required": ["kill", "backup", "vote", "why"]},
-            timeout=min(CHAT_LLM_SECONDS, max(0.0, self._time_left() - CONSOLIDATE_AT - 3)),
-        )
-        if answer:
-            if answer.get("kill") in targets:
-                plan.kill_target = answer["kill"]
-            if answer.get("backup") in targets and answer.get("backup") != plan.kill_target:
-                plan.kill_backup = answer["backup"]
-            if answer.get("vote") in targets:
-                plan.vote_target = answer["vote"]
-        # Fallbacks only when the model gave no usable answer.
-        if plan.kill_target is None:
-            plan.kill_target = partner_kill[1] if partner_kill else (ranked[0] if ranked else None)
-        if plan.kill_backup is None:
-            plan.kill_backup = next((s for s in ranked if s != plan.kill_target), None)
-        if plan.vote_target is None:
-            plan.vote_target = front
-
     def _wolf_threats(self, targets: list[int]) -> list[int]:
         """Rule-based kill ranking: claimed seer, then players whose suspicions land on wolves.
         Ties in the 'accurate villager' tier are broken at random (SITUATIONS.md, Wolf → kill priority)."""

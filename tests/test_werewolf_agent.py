@@ -212,7 +212,7 @@ def test_seer_checks_unchecked_player():
 
 
 # --------------------------------------------------------------- discussion
-def test_discussion_schedule_opener_wait_consolidate_terminate():
+def test_fallback_schedule_without_model_opener_wait_consolidate_terminate():
     a = WerewolfAgent(llm=NoLLM())
     raw = raw_state(seconds_left=110)
     first = a.choose_message(make_state(raw, phase="messaging"), ctx())
@@ -265,14 +265,14 @@ def test_villager_acknowledges_seer_message_once():
 
 def test_wolf_speaking_guideline_is_in_the_prompt_not_a_code_filter():
     assert "speak exactly as a villager would" in system_prompt("wolf")
-    a = WerewolfAgent(llm=CannedLLM({"message": "P3 has been dodging every question.", "names_suspect": True}))
+    a = WerewolfAgent(llm=CannedLLM({"action": "speak", "message": "P3 has been dodging every question.", "why": "x"}))
     raw = raw_state(role="WOLF", extra_obs="Your fellow wolves: Player4", seconds_left=100)
     out = a.choose_message(make_state(raw, phase="messaging"), ctx())
     assert isinstance(out, SendMessage) and out.content == "P3 has been dodging every question."
 
 
 def test_messages_are_capped_at_50_words():
-    a = WerewolfAgent(llm=CannedLLM({"message": "word " * 80, "names_suspect": True}))
+    a = WerewolfAgent(llm=CannedLLM({"action": "speak", "message": "word " * 80, "why": "x"}))
     out = a.choose_message(make_state(raw_state(seconds_left=100), phase="messaging"), ctx())
     assert isinstance(out, SendMessage) and len(out.content.split()) <= 50
 
@@ -345,12 +345,12 @@ def test_first_seer_check_is_the_models_choice():
     assert "picked at random" in llm.calls[-1][1]
 
 
-def test_consolidation_target_is_the_models_choice():
-    llm = CannedLLM({"choice": 9, "why": "P9", "message": "x", "names_suspect": False})
+def test_consolidation_is_the_models_message_and_recommended_near_the_end():
+    llm = CannedLLM({"action": "speak", "message": "Consolidating: vote P9.", "why": "P9"})
     a = WerewolfAgent(llm=llm)
-    a.days[1] = __import__("agent.werewolf.agent", fromlist=["DayPlan"]).DayPlan(opener_done=True)
     out = a.choose_message(make_state(raw_state(seconds_left=25), messages=[msg(1, 3, "vote P7")], phase="messaging"), ctx())
     assert isinstance(out, SendMessage) and out.content == "Consolidating: vote P9."
+    assert "Consolidating: vote PX." in llm.calls[-1][1]
 
 
 def test_seer_claim_timing_is_a_recommendation_with_reasons():
@@ -360,3 +360,43 @@ def test_seer_claim_timing_is_a_recommendation_with_reasons():
     a.choose_message(make_state(raw, phase="messaging"), ctx())
     prompt = llm.calls[0][1]
     assert "RECOMMENDATION: claim seer today" in prompt and "Reason:" in prompt
+
+
+def test_model_chooses_to_wait_end_or_message_privately():
+    raw = raw_state(role="WOLF", extra_obs="Your fellow wolves: Player4", seconds_left=100)
+    a = WerewolfAgent(llm=CannedLLM({"action": "wait", "why": "nothing new"}))
+    assert a.choose_message(make_state(raw, phase="messaging"), ctx()) is WAIT
+    a = WerewolfAgent(llm=CannedLLM({"action": "end", "why": "done"}))
+    assert a.choose_message(make_state(raw, phase="messaging"), ctx()) is TERMINATE_MESSAGING
+    llm = CannedLLM({"action": "private", "recipient": 4, "message": "Plan: kill P8 tonight (backup P2). Vote P5 today.",
+                     "why": "coordinate"})
+    a = WerewolfAgent(llm=llm)
+    out = a.choose_message(make_state(raw, phase="messaging"), ctx())
+    assert isinstance(out, SendMessage) and out.recipients == [4]
+    assert "privately message your partner(s) P4" in llm.calls[-1][1]
+
+
+def test_private_message_to_an_invalid_seat_is_not_sent():
+    a = WerewolfAgent(llm=CannedLLM({"action": "private", "recipient": 0, "message": "hi", "why": "x"}))  # 0 = ourselves
+    assert a.choose_message(make_state(raw_state(seconds_left=100), phase="messaging"), ctx()) is WAIT
+
+
+def test_model_is_not_asked_again_until_something_new_happens():
+    llm = CannedLLM({"action": "wait", "why": "x"})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(seconds_left=100)
+    a.choose_message(make_state(raw, phase="messaging"), ctx())
+    a.choose_message(make_state(raw, phase="messaging"), ctx())
+    assert len(llm.calls) == 1
+    a.choose_message(make_state(raw, messages=[msg(1, 3, "hello")], phase="messaging"), ctx())
+    assert len(llm.calls) == 2
+    a.choose_message(make_state(raw_state(seconds_left=55), phase="messaging"), ctx())  # passed the 60 s mark
+    assert len(llm.calls) == 3
+
+
+def test_message_cap_is_enforced_by_code():
+    a = WerewolfAgent(llm=CannedLLM({"action": "speak", "message": "hi", "why": "x"}))
+    sent = [a.choose_message(make_state(raw_state(seconds_left=100), messages=[msg(i, 3, f"m{i}")], phase="messaging"), ctx())
+            for i in range(7)]
+    assert sum(isinstance(x, SendMessage) for x in sent) == 5
+    assert sent[5] is TERMINATE_MESSAGING
