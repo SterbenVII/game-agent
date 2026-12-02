@@ -376,13 +376,15 @@ def test_model_chooses_to_wait_end_or_message_privately():
     assert "privately message your partner(s) P4" in llm.calls[-1][1]
 
 
-def test_private_message_to_an_invalid_seat_is_not_sent():
-    a = WerewolfAgent(llm=CannedLLM({"action": "private", "recipient": 0, "message": "hi", "why": "x"}))  # 0 = ourselves
+def test_invalid_private_recipient_gets_one_retry_then_is_not_sent():
+    llm = CannedLLM({"action": "private", "recipient": 0, "message": "hi", "why": "x"})  # 0 = ourselves
+    a = WerewolfAgent(llm=llm)
     assert a.choose_message(make_state(raw_state(seconds_left=100), phase="messaging"), ctx()) is WAIT
+    assert len(llm.calls) == 2 and "can't be sent" in llm.calls[1][1]
 
 
-def test_model_is_not_asked_again_until_something_new_happens():
-    llm = CannedLLM({"action": "wait", "why": "x"})
+def test_model_chooses_when_it_is_asked_again():
+    llm = CannedLLM({"action": "wait", "why": "x"})  # default wake-up: the next new message
     a = WerewolfAgent(llm=llm)
     raw = raw_state(seconds_left=100)
     a.choose_message(make_state(raw, phase="messaging"), ctx())
@@ -390,8 +392,16 @@ def test_model_is_not_asked_again_until_something_new_happens():
     assert len(llm.calls) == 1
     a.choose_message(make_state(raw, messages=[msg(1, 3, "hello")], phase="messaging"), ctx())
     assert len(llm.calls) == 2
-    a.choose_message(make_state(raw_state(seconds_left=55), phase="messaging"), ctx())  # passed the 60 s mark
-    assert len(llm.calls) == 3
+    a.choose_message(make_state(raw_state(seconds_left=55), phase="messaging"), ctx())
+    assert len(llm.calls) == 2  # no fixed time marks any more
+
+    llm2 = CannedLLM({"action": "wait", "wake_on_new_message": False, "wake_at_seconds_left": 30, "why": "save it"})
+    b = WerewolfAgent(llm=llm2)
+    b.choose_message(make_state(raw, phase="messaging"), ctx())
+    b.choose_message(make_state(raw, messages=[msg(1, 3, "hello")], phase="messaging"), ctx())
+    assert len(llm2.calls) == 1  # it asked not to be woken by messages
+    b.choose_message(make_state(raw_state(seconds_left=28), phase="messaging"), ctx())
+    assert len(llm2.calls) == 2
 
 
 def test_message_cap_is_enforced_by_code():
@@ -400,3 +410,31 @@ def test_message_cap_is_enforced_by_code():
             for i in range(7)]
     assert sum(isinstance(x, SendMessage) for x in sent) == 5
     assert sent[5] is TERMINATE_MESSAGING
+
+
+class SequenceLLM(CannedLLM):
+    def __init__(self, answers):
+        super().__init__(None)
+        self.answers = list(answers)
+
+    def ask(self, system, prompt, schema, **k):
+        self.calls.append((system, prompt))
+        return self.answers.pop(0) if self.answers else None
+
+
+def test_invalid_vote_gets_one_retry_with_the_reason():
+    llm = SequenceLLM([{"choice": 0, "why": "me?"}, {"choice": 5, "why": "fixed"}])
+    a = WerewolfAgent(llm=llm)
+    choice = a.choose_action(make_state(raw_state(), vote_actions(0, range(N))), ctx())
+    assert choice.label == "Vote to eliminate Player5"
+    assert "not a legal option" in llm.calls[1][1]
+
+
+def test_seer_may_recheck_if_it_chooses_but_is_advised_against_it():
+    llm = CannedLLM({"choice": 3, "why": "double-check"})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(role="SEER", extra_obs="Your investigations: Player3 is villager", phase="night_seer", day=2)
+    actions = [(s, f"Investigate Player{s}") for s in range(1, N)]
+    choice = a.choose_action(make_state(raw, actions, [msg(1, 2, "hi")]), ctx())
+    assert choice.label == "Investigate Player3"
+    assert "already checked: villager" in llm.calls[-1][1]

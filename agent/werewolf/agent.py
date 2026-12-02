@@ -8,8 +8,9 @@ private), how to vote, whom to kill or investigate. The code:
   reason, and passes them to the model with every decision;
 - enforces only legality and the platform's limits (legal moves, 5 messages
   a day, one valid recipient, 50 words);
-- consults the model whenever something new happens in the discussion (the
-  day opens, a message arrives, the clock passes 90/60/30/15 s left);
+- asks the model again in the discussion when the day opens, then whenever
+  the model said it wants to be woken (the next message, a time left, or both);
+- gives an invalid answer one retry, saying what was wrong;
 - falls back to rule-based choices only when the model gives no usable
   answer in time, so we never time out.
 """
@@ -35,7 +36,6 @@ PRIVATE_PER_DAY = 2
 WORD_LIMIT = 48  # the server's cap is 50; keep a margin
 CONSOLIDATE_AT = 30  # seconds left in the discussion window
 STOP_TALKING_AT = 6
-TIME_MARKS = (90, 60, 30, 15)  # seconds left at which the model is asked again even without new messages
 CHAT_LLM_SECONDS = 12.0
 DECISION_LLM_SECONDS = 25.0
 
@@ -65,7 +65,8 @@ class DayPlan:
     named_lean: bool = False         # we've named a player in public today
     consulted: bool = False          # the model has been asked at least once today
     consulted_seq: int = -1          # newest message seq the model had seen when last asked
-    marks_seen: set = field(default_factory=set)  # time marks (seconds left) already acted on
+    wake_on_message: bool = True     # the model asked to be woken by the next new message
+    wake_at_seconds: float | None = None  # ...and/or when this many seconds are left
 
     @property
     def total(self) -> int:
@@ -182,28 +183,30 @@ class WerewolfAgent:
                 timeout: float = DECISION_LLM_SECONDS, model: str | None = None):
         """Ask the model to pick one option. Returns a seat, "abstain", or None (no answer: caller falls back).
 
-        `recs` are the code's recommendations, each with its reason. They inform the model; it decides."""
+        `recs` are the code's recommendations, each with its reason. They inform the model; it decides.
+        An invalid answer gets one retry, telling the model what was wrong."""
         rec_text = "\n".join(f"- {r}" for r in recs) or "- (none)"
         opts = ", ".join(map(seat_label, options)) + (", or abstain (-1)" if allow_abstain else "")
-        answer = self.llm.ask(
-            self._system(),
-            self._context(
-                "RECOMMENDATIONS (worked out by code from the playbook and the facts, each with its reason. "
-                f"They are strong advice, but the decision is yours):\n{rec_text}\n\nTASK: {task}\n"
-                f"Options: {opts}. Answer with a seat number."),
-            {"type": "object", "properties": {"choice": {"type": "integer"}, "why": {"type": "string"}},
-             "required": ["choice", "why"]},
-            timeout=timeout, model=model,
-        )
-        if not answer:
-            return None
-        choice = answer.get("choice")
-        if allow_abstain and choice == -1:
-            log.info("Model chose to abstain: %s", answer.get("why", ""))
-            return "abstain"
-        if choice in options:
-            log.info("Model chose %s: %s", seat_label(choice), answer.get("why", ""))
-            return choice
+        prompt = self._context(
+            "RECOMMENDATIONS (worked out by code from the playbook and the facts, each with its reason. "
+            f"They are strong advice, but the decision is yours):\n{rec_text}\n\nTASK: {task}\n"
+            f"Options: {opts}. Answer with a seat number.")
+        schema = {"type": "object", "properties": {"choice": {"type": "integer"}, "why": {"type": "string"}},
+                  "required": ["choice", "why"]}
+        started = self.clock()
+        for attempt in range(2):
+            left = timeout - (self.clock() - started)
+            answer = self.llm.ask(self._system(), prompt, schema, timeout=left, model=model)
+            if not answer:
+                return None
+            choice = answer.get("choice")
+            if allow_abstain and choice == -1:
+                log.info("Model chose to abstain: %s", answer.get("why", ""))
+                return "abstain"
+            if choice in options:
+                log.info("Model chose %s: %s", seat_label(choice), answer.get("why", ""))
+                return choice
+            prompt += (f"\n\nYour previous answer ({choice}) is not a legal option. Choose again from: {opts}.")
         return None
 
     def _time_left(self) -> float:
@@ -226,47 +229,66 @@ class WerewolfAgent:
         today = self.t.today_messages()
         newest = max((m.seq for m in today), default=-1)
         left = self._time_left()
-        marks = {m for m in TIME_MARKS if left <= m} - plan.marks_seen
         if not self.llm.available:
             return self._scheduled_fallback(plan, left)
-        if plan.consulted and newest <= plan.consulted_seq and not marks:
-            return WAIT  # nothing new since the model last decided
+        due = (not plan.consulted
+               or (plan.wake_on_message and newest > plan.consulted_seq)
+               or (plan.wake_at_seconds is not None and left <= plan.wake_at_seconds))
+        if not due:
+            return WAIT  # the model chose to wait until something it named happens
         plan.consulted = True
-        plan.marks_seen |= marks
         new = [m for m in today if m.seq > plan.consulted_seq and m.sender != self.t.me]
         plan.consulted_seq = max(plan.consulted_seq, newest)
 
         recs = self._discussion_recommendations(plan, new, left)
-        answer = self.llm.ask(
-            self._system(),
-            self._context(
-                "RECOMMENDATIONS (worked out by code from the playbook, each with its reason. Strong advice; the "
-                "decision is yours):\n" + "\n".join(f"- {r}" for r in recs)
-                + "\n\nTASK: Decide your discussion move right now. Choose one: \"speak\" (a public message), "
-                "\"private\" (a message to exactly one player, give `recipient`), \"wait\" (say nothing yet), or "
-                "\"end\" (you are done talking today). Messages are at most 45 words; refer to players as P0, P1, ..."),
-            {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["speak", "private", "wait", "end"]},
-                "recipient": {"type": "integer", "description": "seat number, only for private"},
-                "message": {"type": "string"},
-                "why": {"type": "string"}}, "required": ["action", "why"]},
-            model=self.llm.chat_model,
-            timeout=min(CHAT_LLM_SECONDS, max(0.0, left - 3)),
-            max_tokens=350,
-        )
-        if not answer:
-            return self._scheduled_fallback(plan, left)
-        action = answer.get("action")
-        log.info("Model discussion move: %s (%s)", action, answer.get("why", ""))
+        prompt = self._context(
+            "RECOMMENDATIONS (worked out by code from the playbook, each with its reason. Strong advice; the "
+            "decision is yours):\n" + "\n".join(f"- {r}" for r in recs)
+            + "\n\nTASK: Decide your discussion move right now. Choose one: \"speak\" (a public message), "
+            "\"private\" (a message to exactly one other living player, give `recipient`), \"wait\" (say nothing "
+            "yet), or \"end\" (you are done talking today). Messages are at most 45 words; refer to players as "
+            "P0, P1, ... Also say when you want to be asked again: `wake_on_new_message` (true = when the next "
+            "message arrives) and/or `wake_at_seconds_left` (e.g. 30 = when 30 seconds are left).")
+        schema = {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["speak", "private", "wait", "end"]},
+            "recipient": {"type": "integer", "description": "seat number, only for private"},
+            "message": {"type": "string"},
+            "wake_on_new_message": {"type": "boolean"},
+            "wake_at_seconds_left": {"type": "integer"},
+            "why": {"type": "string"}}, "required": ["action", "why"]}
+        valid_recipients = self.t.others_alive()
+        for attempt in range(2):
+            answer = self.llm.ask(self._system(), prompt, schema, model=self.llm.chat_model,
+                                  timeout=min(CHAT_LLM_SECONDS, max(0.0, self._time_left() - 3)), max_tokens=350)
+            if not answer:
+                return self._scheduled_fallback(plan, left)
+            action = answer.get("action")
+            log.info("Model discussion move: %s (%s)", action, answer.get("why", ""))
+            problem = None
+            if action in ("speak", "private") and not (answer.get("message") or "").strip():
+                problem = "a message is needed for that action"
+            elif action == "private" and answer.get("recipient") not in valid_recipients:
+                problem = (f"{answer.get('recipient')} is not a living player other than you; valid recipients: "
+                           f"{', '.join(map(seat_label, valid_recipients))}")
+            elif action not in ("speak", "private", "wait", "end"):
+                problem = "the action must be speak, private, wait or end"
+            if problem is None:
+                break
+            prompt += f"\n\nYour previous answer can't be sent: {problem}. Decide again."
+        else:
+            return WAIT
+        plan.wake_on_message = answer.get("wake_on_new_message", True) is not False
+        wake_at = answer.get("wake_at_seconds_left")
+        plan.wake_at_seconds = float(wake_at) if isinstance(wake_at, (int, float)) and 0 < wake_at < left else None
+        if not plan.wake_on_message and plan.wake_at_seconds is None:
+            plan.wake_on_message = True  # nothing named would ever wake us: wake on the next message
         if action == "end":
             plan.terminated = True
             return TERMINATE_MESSAGING
-        if action == "speak" and answer.get("message"):
+        if action == "speak":
             return self._public(plan, answer["message"]) or WAIT
-        if action == "private" and answer.get("message"):
-            seat = answer.get("recipient")
-            if seat in self.t.others_alive():
-                return self._private(plan, seat, answer["message"]) or WAIT
+        if action == "private":
+            return self._private(plan, answer["recipient"], answer["message"]) or WAIT
         return WAIT
 
     def _discussion_recommendations(self, plan: DayPlan, new: list, left: float) -> list[str]:
@@ -661,23 +683,28 @@ class WerewolfAgent:
 
     def _night_check(self, legal: dict[int, LegalAction]) -> int | None:
         t = self.t
-        unchecked = [s for s in legal if s not in t.seer_results and s not in self.known_wolves]
-        options = unchecked or list(legal)
+        options = list(legal)
+        unchecked = [s for s in options if s not in t.seer_results and s not in self.known_wolves] or options
         probs = t.wolf_probabilities()
         recs = []
         if t.day <= 1 and not t.messages:
-            suggested = self.rng.choice(options)
+            suggested = self.rng.choice(unchecked)
             recs.append(f"Suggested: {seat_label(suggested)}, picked at random. Reason: nobody has spoken yet, so every "
                         "player is equally likely to be a wolf (3 in 11). A seat likely to lead discussion is "
                         "slightly more useful to check, but there is no information to tell.")
         else:
-            suggested = max(options, key=lambda s: (probs.get(s, 0.0), -s))
+            suggested = max(unchecked, key=lambda s: (probs.get(s, 0.0), -s))
             recs.append(f"Suggested: {seat_label(suggested)}, the highest wolf probability among unchecked players "
                         "from the vote record.")
             recs.append("Playbook: prefer the player who led a push against a villager you know is innocent. Don't "
-                        "check players already checked, or players the table is about to vote out anyway.")
-        if self.known_wolves:
-            recs.append(f"Don't check {', '.join(map(seat_label, self.known_wolves))}: you already know they are lying about being seer.")
+                        "check players the table is about to vote out anyway.")
+        checked = [s for s in options if s in t.seer_results]
+        if checked:
+            recs.append(f"Not recommended: {', '.join(f'{seat_label(s)} (already checked: {t.seer_results[s]})' for s in checked)}. "
+                        "Reason: a second check returns the same answer and wastes the night.")
+        known = [s for s in options if s in self.known_wolves]
+        if known:
+            recs.append(f"Not recommended: {', '.join(map(seat_label, known))}. Reason: they claimed seer, and you are "
+                        "the seer, so you already know they are lying.")
         pick = self._choose("Night. Choose who to investigate.", options, recs)
         return pick if isinstance(pick, int) else suggested
-
