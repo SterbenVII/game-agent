@@ -542,3 +542,61 @@ def test_parse_seer_results_formats():
     assert _parse_seer_results("N1: P4 (you) villager. N2: P7 is a wolf") == {4: "villager", 7: "wolf"}
     assert _parse_seer_results("I cleared P2, P9 = werewolf, P1 is town") == {2: "villager", 9: "wolf", 1: "villager"}
     assert _parse_seer_results("P5 is not a wolf, good point P6") == {}
+
+
+# ------------------------------------------------- honest evidence and consolidation
+def test_prompt_forbids_invented_evidence_and_silence_as_a_tell():
+    sp = system_prompt("villager")
+    assert "Never invent" in sp and "Silence or being quiet is not evidence" in sp
+    assert "P7 dodged the first question" not in sp  # the old example the model copied word for word
+
+
+def test_consolidation_advice_without_announced_votes_is_just_your_own_vote():
+    llm = CannedLLM({"action": "wait", "why": "x"})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(phase="day_vote", seconds_left=25)
+    a.choose_message(make_state(raw, messages=[msg(1, 3, "no read yet"), msg(2, 4, "hmm")], phase="messaging"), ctx())
+    prompt = llm.calls[-1][1]
+    assert "no other player has announced a vote" in prompt
+    assert "Votes announced by other players" not in prompt
+
+
+def test_consolidation_advice_shows_others_announced_votes():
+    llm = CannedLLM({"action": "wait", "why": "x"})
+    a = WerewolfAgent(llm=llm)
+    raw = raw_state(phase="day_vote", seconds_left=25)
+    msgs = [msg(1, 3, "vote P7"), msg(2, 4, "vote P7"), msg(3, 5, "vote P9")]
+    a.choose_message(make_state(raw, messages=msgs, phase="messaging"), ctx())
+    prompt = llm.calls[-1][1]
+    assert "Votes announced by other players: P7=2, P9=1" in prompt
+
+
+def test_fallback_consolidation_only_when_others_back_the_name():
+    a = WerewolfAgent(llm=NoLLM())
+    raw = raw_state(phase="day_vote", seconds_left=25)
+    out = a.choose_message(make_state(raw, messages=[msg(1, 3, "no read")], phase="messaging"), ctx())
+    assert isinstance(out, SendMessage) and out.content.startswith("I'm voting P")
+
+
+def test_game_log_records_chat_decisions_and_deaths(tmp_path):
+    import json as _json
+    llm = CannedLLM({"choice": 7, "why": "P7 pushed a revealed villager."})
+    a = WerewolfAgent(llm=llm, log_dir=str(tmp_path))
+    alive = [s for s in range(N) if s != 5]
+    raw = raw_state(day=2, alive=alive, dead=[(1, 5, "villager", "vote")], votes=[(1, {7: 5}, 5)], seconds_left=90)
+    a.choose_action(make_state(raw, vote_actions(0, alive), messages=[msg(1, 3, "vote P7")]), ctx())
+    files = list(tmp_path.iterdir())
+    assert len(files) == 1 and files[0].name.endswith("-P0.jsonl")
+    events = [_json.loads(line) for line in files[0].read_text().splitlines()]
+    kinds = [e["t"] for e in events]
+    assert kinds[:2] == ["start", "chat"] and "death" in kinds and "votes" in kinds
+    d = next(e for e in events if e["t"] == "decision")
+    assert d["choice"] == 7 and "revealed villager" in d["why"]
+    assert events[-1]["t"] == "action" and events[-1]["label"] == "Vote to eliminate Player7"
+
+
+def test_no_log_file_without_a_log_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    a = WerewolfAgent(llm=NoLLM())
+    a.choose_action(make_state(raw_state(), vote_actions(0, range(N))), ctx())
+    assert list(tmp_path.iterdir()) == []
