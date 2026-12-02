@@ -386,13 +386,10 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
   - Exception: the endgame (B ≤ 1), where one swayed vote can win the game. Even then, prefer a public argument.
 - **[DRAFT] Keep your voting record clean.** Vote with the table often enough to look unremarkable, and never vote for a revealed or claimed wolf's accuser just to protect a partner.
 
-### Night 1 (no kill)
+### Night 1 (no kill, no chat)
 
-- **[DRAFT] Private-message each partner:**
-  - Agree on a day-1 vote target: one villager, all three of you voting for them.
-  - Agree on who speaks first.
-  - Each private message reaches one player, so this costs 2 of your 5 messages per day.
-  - Send the same plan every day: tonight's kill, a backup, and today's vote target.
+- **[SETTLED] Nobody can talk at night, wolves included.** The only discussion window is during the day, before the vote. On night 1 you're simply told who your partners are ("Your fellow wolves: …"). Nobody dies.
+- **[DRAFT] Your first chance to coordinate is early in the day-1 discussion,** by private message to each partner. Send the plan then: tonight's kill, a backup, and today's vote target, all three of you on one villager. See "Agree the plan with your partners every day" under Every day. Each private message reaches one player, so it costs 2 of your 5 messages.
 
 ### Night 2+ (kill selection)
 
