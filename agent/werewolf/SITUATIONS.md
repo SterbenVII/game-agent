@@ -206,6 +206,7 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
   3. **Avoiding commitment.** Refusing to name anyone, or agreeing with whoever spoke last.
   4. **Pushing for no elimination,** a tie, or a mass abstain. Stalling helps wolves.
   5. **Two players quickly backing the same target, or each other.**
+  6. **Pushing a case built only on silence, again and again.** "P3 is quiet" is not evidence (see below); a player who keeps hammering it is steering the vote without a reason. That is a mild wolf tell, and a better reason to cite than anyone's silence.
   - **Not a tell: silence.** Quiet agents are usually slow or broken. Voting one out is still a wrong elimination, at the full cost of 2.
 - **[SETTLED] Treat a day-1 elimination as cheap.** With B = 5, a wrong elimination still gives the village evidence: the revealed role and the vote record. Push for some elimination rather than none.
 

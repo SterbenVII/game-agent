@@ -41,15 +41,33 @@ STOP_TALKING_AT = 6
 CHAT_LLM_SECONDS = 12.0
 DECISION_LLM_SECONDS = 25.0
 
+_SILENCE_REASON = re.compile(
+    r"\b(quiet|silent|silence|hasn'?t\s+(spoken|said|offered|given|shared)|haven'?t\s+(spoken|said|heard)|"
+    r"no\s+read|not\s+(talking|speaking)|said\s+(little|nothing)|lurk\w*)\b", re.I)
 _SUSPICION_WORDS = re.compile(r"\b(wolf|wolves|sus\w*|suspicious|vote|lying|liar|scum|eliminate)\b", re.I)
-_SEER_CLAIM = re.compile(r"\b(i\s*'?a?m\s+(the\s+)?seer|i\s+am\s+(the\s+)?seer|seer\s+here|as\s+(the\s+)?seer|i\s+checked|seer\s+claim)\b", re.I)
+_SEER_CLAIM = re.compile(r"(\b(i\s*'?a?m\s+(the\s+)?seer|i\s+am\s+(the\s+)?seer|seer\s+here)\b|\bas\s+(the\s+)?seer\s*,|"
+                         r"\bi\s+(checked|investigated|looked\s+at)\s+P(?:layer)?\s*\d)", re.I)
 # Stricter: an explicit "I am the seer". Used where a match makes someone a certain wolf (we are the seer).
-_EXPLICIT_SEER_CLAIM = re.compile(r"(\b(i\s*'?m|i\s+am)\s+(the\s+)?seer\b|\bseer\s+here\b|^\s*seer\s*[.:,])", re.I)
+_EXPLICIT_SEER_CLAIM = re.compile(r"(\b(i\s*'?m|i\s+am)\s+(the\s+)?seer\b|\bseer\s+here\b)", re.I)
+# "Seer. N1: P4 villager." / "Seer: ..." counts only together with results ("Seer, could you share?" is a question).
+_SEER_HEADER = re.compile(r"^\s*seer\s*[.:]", re.I)
 # A seer result in chat: "P4 villager", "P4 is a wolf", "N1: P4 (you) villager", "P4 = clear", "cleared P4".
 _RESULT_AFTER = re.compile(
     r"\bP(?:layer)?\s*(\d+)\s*(?:\(you\)\s*)?(?:[:=\-]\s*)?(?:is\s+)?(?:an?\s+)?(?:the\s+)?"
     r"(villager|town|innocent|clear(?:ed)?|non-?wolf|werewolf|wolf)\b", re.I)
 _RESULT_CLEARED = re.compile(r"\bclear(?:ed|s)?\s+P(?:layer)?\s*(\d+)\b", re.I)
+
+
+def _is_seer_claim(text: str, results: dict | None = None) -> bool:
+    """A public or private message that claims the seer role (not one that asks the seer something)."""
+    text = text or ""
+    if results is None:
+        results = _parse_seer_results(text)
+    if re.search(r"\b(not|n't|if|were|was)\s+(?:\w+\s+){0,2}seer\b", text, re.I) and not results:
+        return False  # "I'm not the seer", "if I were the seer"
+    if _EXPLICIT_SEER_CLAIM.search(text):
+        return True
+    return bool(results) and bool(_SEER_HEADER.search(text) or _SEER_CLAIM.search(text))
 
 
 def _parse_seer_results(text: str) -> dict[int, str]:
@@ -100,6 +118,7 @@ class WerewolfAgent:
         self._logged_deaths = 0
         self._logged_votes = 0
         self._logged_role = False
+        self._logged_msgs: set = set()
         self.llm = llm if llm is not None else CerebrasLLM()
         self.rng = rng or random.Random()
         self.clock = clock
@@ -114,13 +133,13 @@ class WerewolfAgent:
         self.t.update(state.raw or {}, state.observation, state.new_messages)
         self._log_state(state)
         for m in self.t.private_to_me():
-            if _SEER_CLAIM.search(m.content) and m.sender not in self.private_seer_claims:
+            if _is_seer_claim(m.content) and m.sender not in self.private_seer_claims:
                 self.private_seer_claims[m.sender] = m.content
-                if self.t.role == "seer" and _EXPLICIT_SEER_CLAIM.search(m.content):
+                if self.t.role == "seer":
                     self.known_wolves.add(m.sender)  # there is only one seer: us
         if self.t.role == "seer":  # anyone else publicly claiming seer is lying (SITUATIONS.md, Seer → Every day)
             for m in self.t.messages.values():
-                if not m.private and m.sender != self.t.me and _EXPLICIT_SEER_CLAIM.search(m.content):
+                if not m.private and m.sender != self.t.me and _is_seer_claim(m.content):
                     self.known_wolves.add(m.sender)
         plan = self.days.setdefault(self.t.day, DayPlan())
         if self.t.role == "wolf":  # read our own plan back from what we sent our partners
@@ -167,6 +186,12 @@ class WerewolfAgent:
                        players=t.n_players, model=getattr(self.llm, "think_model", None),
                        reasoning=getattr(self.llm, "reasoning_effort", None))
         for m in state.new_messages or []:
+            key = getattr(m, "index", None)
+            if key is None:
+                key = (m.sender, m.content, tuple(m.recipients or []))
+            if key in self._logged_msgs:
+                continue
+            self._logged_msgs.add(key)
             self._glog(t="chat", sender=m.sender, to=list(m.recipients or []), text=m.content)
         if len(t.deaths) > self._logged_deaths:
             for d in t.deaths[self._logged_deaths:]:
@@ -218,7 +243,7 @@ class WerewolfAgent:
             results = {s: r for s, r in _parse_seer_results(m.content).items() if s != m.sender}
             if m.sender in claims:
                 claims[m.sender]["results"].update(results)
-            elif _EXPLICIT_SEER_CLAIM.search(m.content) or (_SEER_CLAIM.search(m.content) and results):
+            elif _is_seer_claim(m.content, results):
                 claims[m.sender] = {"seq": m.seq, "day": m.day, "results": results}
         return claims
 
@@ -282,6 +307,28 @@ class WerewolfAgent:
                 seen.add(s)
                 ordered.append((s, reason))
         return ordered, avoid
+
+    def _no_evidence_yet(self) -> bool:
+        """True before any vote record or role reveal exists (day 1): suspicion scores are then just priors."""
+        return not self.t.votes and not self.t.deaths
+
+    def _my_announced_vote(self) -> int | None:
+        target = self.t.announced_votes().get(self.t.me)
+        return target if target in self.t.alive else None
+
+    def _weak_case_pushers(self) -> list[tuple[int, int, int]]:
+        """(pusher, target, count) for players who pushed the same target 2+ times today with only silence /
+        "no read" as the reason. Pushing a weak case hard is a mild wolf tell (SITUATIONS.md, Day-1 tells)."""
+        t = self.t
+        counts: dict[tuple[int, int], int] = {}
+        for m in t.today_messages(public_only=True):
+            if m.sender == t.me or not _SILENCE_REASON.search(m.content) or not _SUSPICION_WORDS.search(m.content):
+                continue
+            for target in set(find_seats(m.content)):
+                if target != m.sender and target in t.alive:
+                    counts[(m.sender, target)] = counts.get((m.sender, target), 0) + 1
+        out = [(p, tg, n) for (p, tg), n in counts.items() if n >= 2 and p in t.alive]
+        return sorted(out, key=lambda x: -x[2])
 
     def _claim_notes(self) -> list[str]:
         claims = self._public_claims()
@@ -494,12 +541,17 @@ class WerewolfAgent:
         elif not plan.named_lean and len(spoke) >= 3 and left > CONSOLIDATE_AT:
             recs.append("Several players have spoken and you haven't named a lean yet. Recommended: give your hedged lean "
                         "on one player with a concrete reason.")
+        if t.role != "wolf":
+            for pusher, target, n in self._weak_case_pushers()[:2]:
+                recs.append(f"Real evidence you can cite: {seat_label(pusher)} has pushed {seat_label(target)} {n} times "
+                            "today with only silence / \"no read\" as the reason. Pushing a weak case hard is a "
+                            "playbook tell; it is a better reason than anyone's silence.")
         accusers = [m for m in new if me in find_seats(m.content) and _SUSPICION_WORDS.search(m.content)]
         if accusers:
             recs.append(f"{seat_label(accusers[-1].sender)} just raised suspicion of you. Recommended: answer calmly with "
                         "your checkable record and redirect to your best suspect with a reason. Reason: a bare denial "
                         "gives the table nowhere else to go.")
-        claims = [m for m in new if _SEER_CLAIM.search(m.content)]
+        claims = [m for m in new if not m.private and _is_seer_claim(m.content)]
         if claims:
             recs.append(f"{seat_label(claims[-1].sender)} just made a seer claim. Recommended: respond as your playbook "
                         "says for your role (seer claims and counterclaims).")
@@ -680,7 +732,7 @@ class WerewolfAgent:
         for m in t.messages.values():
             if m.private or m.sender not in threat:
                 continue
-            if _SEER_CLAIM.search(m.content):
+            if _is_seer_claim(m.content):
                 threat[m.sender] += 100.0
             for s in find_seats(m.content):
                 threat[m.sender] += 1.0 if s in wolves else -0.3
@@ -732,11 +784,26 @@ class WerewolfAgent:
             recs.append(f"Avoid {', '.join(map(seat_label, cleared))}: your checks show they are villagers.")
         suggested = self._rule_vote()
         tally = t.tally()
+        mine = self._my_announced_vote()
         if not known and suggested is not None:
             n = tally.get(suggested, 0)
-            reason = (f"the frontrunner with {n} announced votes; joining keeps the village vote from splitting"
-                      if n >= 3 else "your highest wolf probability from the vote record")
+            if n >= 3 or (self._no_evidence_yet() and n >= 2):
+                reason = f"the frontrunner with {n} announced votes; joining keeps the village vote from splitting"
+            elif suggested == mine:
+                reason = "the vote you announced in chat; switching without a new reason looks inconsistent"
+            elif self._no_evidence_yet():
+                reason = ("no vote record or reveals exist yet, so this is only the most-named plausible suspect; "
+                          "weigh the chat")
+            else:
+                reason = "your highest wolf probability from the vote record"
             recs.append(f"Suggested: vote {seat_label(suggested)}. Reason: {reason}.")
+        if mine is not None and mine != suggested and mine not in claim_avoid:
+            recs.append(f"You announced \"vote {seat_label(mine)}\" in chat. Voting someone else is fine if a frontrunner "
+                        "or a seer claim gives a reason, but otherwise stay with it: the revealed votes show who said "
+                        "one thing and did another.")
+        for pusher, target, n in self._weak_case_pushers()[:2]:
+            recs.append(f"Tell: {seat_label(pusher)} pushed {seat_label(target)} {n} times today with only silence / "
+                        "\"no read\" as the reason. Pushing a weak case hard is a mild wolf tell (playbook Day-1 tells).")
         recs.append("Abstaining is not recommended: it does not prevent an elimination, it lets the wolves' votes decide it.")
         return recs, suggested
 
@@ -797,6 +864,13 @@ class WerewolfAgent:
         candidates = [s for s in others if s not in excluded] or others
         probs = t.wolf_probabilities()
         tally = {s: n for s, n in t.tally().items() if s in candidates}
+        if self._no_evidence_yet():
+            # Day 1: scores are only priors, so follow the table, then our own announced vote.
+            if tally and max(tally.values()) >= 2:
+                return max(tally, key=lambda s: (tally[s], probs.get(s, 0.0), -s))
+            mine = self._my_announced_vote()
+            if mine in candidates:
+                return mine
         if tally:
             ranked_by_prob = sorted(candidates, key=lambda s: probs.get(s, 0.0))
             bottom_third = set(ranked_by_prob[: len(ranked_by_prob) // 3])
