@@ -43,6 +43,21 @@ _SUSPICION_WORDS = re.compile(r"\b(wolf|wolves|sus\w*|suspicious|vote|lying|liar
 _SEER_CLAIM = re.compile(r"\b(i\s*'?a?m\s+(the\s+)?seer|i\s+am\s+(the\s+)?seer|seer\s+here|as\s+(the\s+)?seer|i\s+checked|seer\s+claim)\b", re.I)
 # Stricter: an explicit "I am the seer". Used where a match makes someone a certain wolf (we are the seer).
 _EXPLICIT_SEER_CLAIM = re.compile(r"(\b(i\s*'?m|i\s+am)\s+(the\s+)?seer\b|\bseer\s+here\b|^\s*seer\s*[.:,])", re.I)
+# A seer result in chat: "P4 villager", "P4 is a wolf", "N1: P4 (you) villager", "P4 = clear", "cleared P4".
+_RESULT_AFTER = re.compile(
+    r"\bP(?:layer)?\s*(\d+)\s*(?:\(you\)\s*)?(?:[:=\-]\s*)?(?:is\s+)?(?:an?\s+)?(?:the\s+)?"
+    r"(villager|town|innocent|clear(?:ed)?|non-?wolf|werewolf|wolf)\b", re.I)
+_RESULT_CLEARED = re.compile(r"\bclear(?:ed|s)?\s+P(?:layer)?\s*(\d+)\b", re.I)
+
+
+def _parse_seer_results(text: str) -> dict[int, str]:
+    """Seat -> "wolf" / "villager" for every result stated in a seer claim."""
+    out: dict[int, str] = {}
+    for seat, word in _RESULT_AFTER.findall(text or ""):
+        out[int(seat)] = "wolf" if "wolf" in word.lower() and "non" not in word.lower() else "villager"
+    for seat in _RESULT_CLEARED.findall(text or ""):
+        out.setdefault(int(seat), "villager")
+    return out
 
 
 @dataclass
@@ -130,11 +145,112 @@ class WerewolfAgent:
                 notes.append(f"{seat_label(s)} privately claimed seer to you. You are the seer, so {seat_label(s)} is lying.")
             else:
                 notes.append(f"{seat_label(s)} privately sent you: \"{text}\" (unconfirmed until they die as seer).")
+        notes.extend(self._claim_notes())
         if self.t.role == "seer":
             rec = self._seer_claim_recommendation()
             if rec:
                 notes.append(rec)
         return "\n".join(notes)
+
+    # ======================================================= public seer claims
+    def _public_claims(self) -> dict[int, dict]:
+        """Every player who claimed seer in public chat: claimant -> {seq, day, results}.
+
+        A claim is an explicit "I am the seer" / "Seer here", or seer wording that comes with results.
+        The claimant's later public messages can add results ("N2: P5 wolf")."""
+        claims: dict[int, dict] = {}
+        for m in sorted(self.t.messages.values(), key=lambda m: m.seq):
+            if m.private or m.sender == self.t.me:
+                continue
+            results = {s: r for s, r in _parse_seer_results(m.content).items() if s != m.sender}
+            if m.sender in claims:
+                claims[m.sender]["results"].update(results)
+            elif _EXPLICIT_SEER_CLAIM.search(m.content) or (_SEER_CLAIM.search(m.content) and results):
+                claims[m.sender] = {"seq": m.seq, "day": m.day, "results": results}
+        return claims
+
+    def _claim_status(self, claimant: int, info: dict) -> str:
+        """confirmed (died as seer), exposed (died as non-seer, or a result contradicts a revealed role),
+        lies_about_me (calls us a wolf when we are not), or open."""
+        dead = self.t.dead_roles
+        if claimant in dead:
+            return "confirmed" if dead[claimant] == "seer" else "exposed"
+        for s, r in info["results"].items():
+            if s in dead and (dead[s] == "wolf") != (r == "wolf"):
+                return "exposed"
+        if self.t.role in ("villager", "seer") and info["results"].get(self.t.me) == "wolf":
+            return "lies_about_me"
+        return "open"
+
+    def _claim_view(self) -> tuple[list[tuple[int, str]], dict[int, str]]:
+        """For a villager: (seats to vote, each with its reason; seats to avoid, each with its reason),
+        from the public seer claims (SITUATIONS.md, Villager → seer claims). The seer handles claims
+        itself (any other claimant is a wolf), and wolves get only the summary in their notes."""
+        if self.t.role != "villager":
+            return [], {}
+        t = self.t
+        claims = self._public_claims()
+        status = {c: self._claim_status(c, info) for c, info in claims.items()}
+        vote: list[tuple[int, str]] = []
+        avoid: dict[int, str] = {}
+        for c, st in status.items():
+            if c in t.alive and st == "exposed":
+                vote.append((c, "they claimed seer and a revealed role contradicts their results, so they are almost "
+                                "certainly a wolf"))
+            elif c in t.alive and st == "lies_about_me":
+                vote.append((c, "they claimed seer and called YOU a wolf; you know you are not, so their claim is a lie "
+                                "and they are almost certainly a wolf"))
+        confirmed = [c for c, st in status.items() if st == "confirmed"]
+        open_alive = sorted((c for c, st in status.items() if st == "open" and c in t.alive),
+                            key=lambda c: claims[c]["seq"])
+        trusted, why = None, ""
+        if confirmed:
+            trusted, why = confirmed[0], "the confirmed seer (revealed on death)"
+        elif len(open_alive) == 1:
+            trusted, why = open_alive[0], "an uncontested seer claim (playbook: an uncontested claim is most likely real)"
+        if trusted is not None:
+            if trusted in t.alive:
+                avoid[trusted] = f"{seat_label(trusted)} is {why}; voting out the real seer costs the village its best information"
+            for s, r in claims[trusted]["results"].items():
+                if s == t.me or s not in t.alive:
+                    continue
+                if r == "wolf":
+                    vote.append((s, f"{seat_label(trusted)}, {why}, named them a wolf"))
+                else:
+                    avoid.setdefault(s, f"cleared by {seat_label(trusted)}, {why}")
+        elif len(open_alive) >= 2:
+            later = open_alive[-1]
+            vote.append((later, f"{' and '.join(map(seat_label, open_alive))} both claim seer, so at least one is a wolf. "
+                                f"{seat_label(later)} claimed later (a claim made in reaction to another is the typical "
+                                "wolf counterclaim). Voting one claimant out settles it through the role reveal"))
+        seen, ordered = set(), []
+        for s, reason in vote:
+            if s not in seen and s not in avoid:
+                seen.add(s)
+                ordered.append((s, reason))
+        return ordered, avoid
+
+    def _claim_notes(self) -> list[str]:
+        claims = self._public_claims()
+        if not claims:
+            return []
+        lines = []
+        for c, info in sorted(claims.items(), key=lambda kv: kv[1]["seq"]):
+            res = ", ".join(f"{seat_label(s)} {r}{' (you)' if s == self.t.me else ''}" for s, r in info["results"].items())
+            st = self._claim_status(c, info)
+            label = {"confirmed": "CONFIRMED (died as seer)", "exposed": "EXPOSED as fake",
+                     "lies_about_me": "LYING (calls you a wolf)", "open": "unconfirmed"}[st]
+            if self.t.role == "seer" and st != "confirmed":
+                label = "LYING (you are the seer)"
+            lines.append(f"PUBLIC SEER CLAIM: {seat_label(c)} claimed seer on day {info['day']}; results: {res or 'none stated'}; "
+                         f"status: {label}.")
+        if self.t.role == "villager":
+            vote, avoid = self._claim_view()
+            for s, reason in vote:
+                lines.append(f"From the seer claims: vote {seat_label(s)}. Reason: {reason}.")
+            for s, reason in avoid.items():
+                lines.append(f"From the seer claims: do NOT vote {seat_label(s)}. Reason: {reason}.")
+        return lines
 
     def _seer_claim_recommendation(self) -> str | None:
         """When to claim, as advice with its reasoning (SITUATIONS.md, Seer). The model decides."""
@@ -522,6 +638,13 @@ class WerewolfAgent:
                    else "they claimed seer to you or the table, and you are the seer")
             recs.append(f"STRONGLY RECOMMENDED: vote {seat_label(s)}. Reason: {why}. It is the surest correct "
                         "elimination available.")
+        claim_vote, claim_avoid = self._claim_view()
+        for s, reason in claim_vote:
+            if s in t.alive and s not in known:
+                known.append(s)
+                recs.append(f"STRONGLY RECOMMENDED: vote {seat_label(s)}. Reason: {reason}.")
+        for s, reason in claim_avoid.items():
+            recs.append(f"Do NOT vote {seat_label(s)}. Reason: {reason}.")
         cleared = [s for s, r in t.seer_results.items() if r == "villager" and s in t.alive]
         if cleared:
             recs.append(f"Avoid {', '.join(map(seat_label, cleared))}: your checks show they are villagers.")
@@ -583,11 +706,12 @@ class WerewolfAgent:
             return None
         if t.role == "wolf":
             return self._wolf_vote_recommendations(others)[1]
+        claim_vote, claim_avoid = self._claim_view()
         known = [s for s, r in t.seer_results.items() if r == "wolf" and s in t.alive] + [
-            s for s in self.known_wolves if s in t.alive]
+            s for s in self.known_wolves if s in t.alive] + [s for s, _ in claim_vote if s in t.alive]
         if known:
             return known[0]
-        excluded = {s for s, r in t.seer_results.items() if r == "villager"}
+        excluded = {s for s, r in t.seer_results.items() if r == "villager"} | set(claim_avoid)
         candidates = [s for s in others if s not in excluded] or others
         probs = t.wolf_probabilities()
         tally = {s: n for s, n in t.tally().items() if s in candidates}
@@ -641,7 +765,9 @@ class WerewolfAgent:
             ok = [s for s in legal if s not in t.allies] or list(legal)
             return self._wolf_threats(ok)[0] if ok else next(iter(legal))
         probs = t.wolf_probabilities()
-        return max(legal, key=lambda s: (probs.get(s, 0.0), -s))
+        avoid = set(self._claim_view()[1]) | {s for s, r in t.seer_results.items() if r == "villager"}
+        pool = [s for s in legal if s not in avoid and s != t.me] or list(legal)
+        return max(pool, key=lambda s: (probs.get(s, 0.0), -s))
 
     def _agreed_kill(self, legal: dict[int, LegalAction]) -> int | None:
         """The seat all wolves agreed on: the earliest proposal (a partner's or ours), else our backup."""
