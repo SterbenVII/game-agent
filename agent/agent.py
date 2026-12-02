@@ -30,7 +30,9 @@ class Router:
             if (context.game_type or "").startswith("werewolf"):
                 from agent.werewolf import WerewolfAgent
 
-                self._agent = WerewolfAgent()
+                import os
+
+                self._agent = WerewolfAgent(log_dir=os.environ.get("WEREWOLF_LOG_DIR", "logs"))
             else:
                 self._agent = False  # placeholder
         return self._agent
