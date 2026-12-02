@@ -462,3 +462,9 @@ def test_accusing_a_wolf_before_it_died_lowers_suspicion():
     t.messages[1].day = 1
     s = t.suspicion()
     assert s[2] < 0
+
+
+def test_wolf_chances_are_shown_to_the_model():
+    t = Tracker()
+    t.update(raw_state(), "")
+    assert "Chance of being a wolf" in t.facts()

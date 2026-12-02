@@ -408,6 +408,10 @@ class Tracker:
             top = sorted(sus.items(), key=lambda kv: -kv[1])
             lines.append("Code suspicion scores (higher = wolfier): " + ", ".join(
                 f"{seat_label(s)} {v:+.1f}" for s, v in top))
+            probs = self.wolf_probabilities()
+            lines.append("Chance of being a wolf (code estimate from every wolf set consistent with the facts, "
+                         "weighted by the scores): " + ", ".join(
+                f"{seat_label(s)} {p:.0%}" for s, p in sorted(probs.items(), key=lambda kv: -kv[1])))
         if self.role != "wolf":
             pairs = self.possible_pairs()
             if pairs:
