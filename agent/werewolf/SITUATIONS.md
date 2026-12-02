@@ -207,7 +207,7 @@ Applies to villagers and the seer (the seer reads this section too). Nobody can 
   - **Not a tell: silence.** Quiet agents are usually slow or broken. Voting one out is still a wrong elimination, at the full cost of 2.
 - **[SETTLED] Treat a day-1 elimination as cheap.** With B = 5, a wrong elimination still gives the village evidence: the revealed role and the vote record. Push for some elimination rather than none.
 
-### Night 2+ (every night and day from night 2 on)
+### Night 2+ & Day 2+
 
 - **[DRAFT] Use the night to prepare.** Villagers don't act at night. Analyze the day's chat and revealed votes then, so you open the next discussion with a prepared read.
 - **[DRAFT] Read the night kill:**
