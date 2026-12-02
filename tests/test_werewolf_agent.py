@@ -430,11 +430,11 @@ def test_invalid_vote_gets_one_retry_with_the_reason():
     assert "not a legal option" in llm.calls[1][1]
 
 
-def test_seer_may_recheck_if_it_chooses_but_is_advised_against_it():
+def test_seer_is_told_not_to_recheck_but_the_choice_is_still_its_own():
     llm = CannedLLM({"choice": 3, "why": "double-check"})
     a = WerewolfAgent(llm=llm)
     raw = raw_state(role="SEER", extra_obs="Your investigations: Player3 is villager", phase="night_seer", day=2)
     actions = [(s, f"Investigate Player{s}") for s in range(1, N)]
     choice = a.choose_action(make_state(raw, actions, [msg(1, 2, "hi")]), ctx())
     assert choice.label == "Investigate Player3"
-    assert "already checked: villager" in llm.calls[-1][1]
+    assert "Do NOT re-check P3 (already checked: villager)" in llm.calls[-1][1]

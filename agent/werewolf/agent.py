@@ -700,11 +700,11 @@ class WerewolfAgent:
                         "check players the table is about to vote out anyway.")
         checked = [s for s in options if s in t.seer_results]
         if checked:
-            recs.append(f"Not recommended: {', '.join(f'{seat_label(s)} (already checked: {t.seer_results[s]})' for s in checked)}. "
-                        "Reason: a second check returns the same answer and wastes the night.")
+            recs.append(f"Do NOT re-check {', '.join(f'{seat_label(s)} (already checked: {t.seer_results[s]})' for s in checked)}. "
+                        "A second check returns the same answer and wastes the night.")
         known = [s for s in options if s in self.known_wolves]
         if known:
-            recs.append(f"Not recommended: {', '.join(map(seat_label, known))}. Reason: they claimed seer, and you are "
-                        "the seer, so you already know they are lying.")
+            recs.append(f"Do NOT check {', '.join(map(seat_label, known))}. They claimed seer, and you are the seer, "
+                        "so you already know they are lying.")
         pick = self._choose("Night. Choose who to investigate.", options, recs)
         return pick if isinstance(pick, int) else suggested
