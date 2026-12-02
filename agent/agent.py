@@ -45,5 +45,5 @@ class Router:
 
 
 def create_agent():
-    load_dotenv()  # ANTHROPIC_API_KEY etc. from .env; never overrides real environment variables
+    load_dotenv()  # CEREBRAS_API_KEY etc. from .env; never overrides real environment variables
     return Router()
