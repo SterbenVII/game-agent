@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 
 from altruagent import TERMINATE_MESSAGING, WAIT, DecisionContext, GameState, LegalAction, SendMessage
 
-from .llm import Claude
+from .llm import CerebrasLLM
 from .prompts import system_prompt, wrap_chat
 from .tracker import Tracker, find_seats, seat_label
 
@@ -74,9 +74,9 @@ class DayPlan:
 
 
 class WerewolfAgent:
-    def __init__(self, llm: Claude | None = None, rng: random.Random | None = None, clock=time.monotonic):
+    def __init__(self, llm: CerebrasLLM | None = None, rng: random.Random | None = None, clock=time.monotonic):
         self.t = Tracker()
-        self.llm = llm if llm is not None else Claude()
+        self.llm = llm if llm is not None else CerebrasLLM()
         self.rng = rng or random.Random()
         self.clock = clock
         self.days: dict[int, DayPlan] = {}
